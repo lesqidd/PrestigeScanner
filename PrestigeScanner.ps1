@@ -58,7 +58,18 @@ for($frame=0;$frame -lt 42;$frame++){
 }
 Start-KoiIntro
 
-Write-Host 'PRESTIGE SCANNER v25' -ForegroundColor Cyan
+$banner = @(
+    '### ##  ###  ## ### ###  ## ###     ##  ##  #  #  # #  # ### ##'
+    '# # # # #   #    #   #  #   #      #   #   # # ## # ## # #   # #'
+    '### ##  ##   #   #   #  # # ##      #  #   ### # ## # ## ##  ##'
+    '#   # # #     #  #   #  # # #        # #   # # #  # #  # #   # #'
+    '#   # # ### ##   #  ###  ## ###    ##   ## # # #  # #  # ### # #'
+)
+if ($Host.Name -eq 'ConsoleHost' -and ![Console]::IsOutputRedirected -and [Console]::WindowWidth -gt 64) {
+    foreach ($row in $banner) { Write-Host ($row.Replace([char]'#', [char]0x2588)) -ForegroundColor Cyan }
+} else {
+    Write-Host 'PRESTIGE SCANNER' -ForegroundColor Cyan
+}
 Write-Host 'Credits ' -ForegroundColor Magenta -NoNewline
 Write-Host 'Discord:LeSqid' -ForegroundColor Gray
 Write-Host 'Starting scan...' -ForegroundColor Cyan
@@ -78,7 +89,7 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV25 {
+public class PrestigeConsoleScannerV26 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
@@ -104,6 +115,13 @@ public class PrestigeConsoleScannerV25 {
         } finally {Console.ForegroundColor=original;}
     }
     static readonly object OutputLock=new object();
+    static void Heading(string title) {
+        lock(OutputLock) {
+            Console.WriteLine();
+            Paint(title,ConsoleColor.White,bold:true);
+            Paint(new string('=',title.Length),ConsoleColor.Cyan);
+        }
+    }
     static void Log(string s) { lock(OutputLock) LogLine(s); }
     static void LogLine(string s) {
         string line=s.TrimStart('\r','\n');
@@ -853,8 +871,9 @@ public class PrestigeConsoleScannerV25 {
         }
         if(!readable)throw new IOException(reason+". No readable saved log was found.");
     }
-    static void Run(string label, Action action) {
-        if(label!=null) Log(Environment.NewLine+"--- "+label+" ---");
+    static void Run(string label, Action action, bool major=false) {
+        if(major) Heading(label.ToUpperInvariant());
+        else if(label!=null) Log(Environment.NewLine+"--- "+label+" ---");
         try {action();} catch(Exception e){Log("Coverage incomplete: "+(label??"File scan")+" - "+e.Message);}
     }
     public static int Scan(string[] args,int[] minecraftIds,string[] extra) { LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
@@ -876,11 +895,11 @@ public class PrestigeConsoleScannerV25 {
                 }
                 if(line.StartsWith("EXACT |")||line.StartsWith("GENERIC |")||line.StartsWith("REVIEW |"))Hit(line);else Log(line);
             }
-            if(mode!="2") Run("Live Java memory",Memory);
+            if(mode!="2") Run("Live Java memory",Memory,true);
             if(mode!="1") {
                 string user=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 string[] roots=args.Length>1?args.Skip(1).ToArray():new[]{Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),Path.Combine(user,"Downloads"),Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Path.GetTempPath(),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),".minecraft")};
-                Paint("Checking files and history...",ConsoleColor.Cyan);
+                Heading("FILES AND HISTORY");
                 var disk=System.Threading.Tasks.Task.Factory.StartNew(delegate {Run(null,delegate {Disk(roots);});}, System.Threading.CancellationToken.None,System.Threading.Tasks.TaskCreationOptions.None,System.Threading.Tasks.TaskScheduler.Default);
                 try {
                     Run("Amcache",Amcache); Run("Prefetch",Prefetch); Run("Sysmon",delegate {WithEventFallback("Microsoft-Windows-Sysmon/Operational",Events);});
@@ -889,6 +908,7 @@ public class PrestigeConsoleScannerV25 {
                         Run(channel=="PowerShellCore/Operational"?"PowerShell 7 log":channel=="Security"?"Security log":"Windows PowerShell log",delegate {WithEventFallback(channel,delegate(string src,PathType type){ShellLog(src,channel=="Security"?4688:4104,type);});});
                 } finally {disk.Wait();}
             }
+            Heading("SCAN RESULTS");
             foreach(int pid in minecraftIds.Distinct().Where(id=>mode!="2")){
                 string tag=" | Minecraft PID "+pid+" | ";
                 var evidence=new List<string>();
@@ -910,7 +930,7 @@ public class PrestigeConsoleScannerV25 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV25' -as [type])) {
+if (!('PrestigeConsoleScannerV26' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1053,5 +1073,5 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV25]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV26]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
