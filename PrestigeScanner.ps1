@@ -35,6 +35,42 @@ public static class KoiIntro {
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int code);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern bool WriteConsoleOutputW(IntPtr h,Cell[] cells,Point size,Point origin,ref Rect rect);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct FontInfo {
+        public int Size,Index;public Point Cell;public int Family,Weight;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string Face;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct ScreenInfo {
+        public int Size;public Point Buffer,Cursor;public ushort Attributes;public Rect Window;
+        public Point Maximum;public ushort Popup;public int FullScreen;
+        [MarshalAs(UnmanagedType.ByValArray,SizeConst=16)]public uint[] Colors;
+    }
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool GetCurrentConsoleFontEx(IntPtr h,bool maximum,ref FontInfo info);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool SetCurrentConsoleFontEx(IntPtr h,bool maximum,ref FontInfo info);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleScreenBufferInfoEx(IntPtr h,ref ScreenInfo info);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleScreenBufferInfoEx(IntPtr h,ref ScreenInfo info);
+    static bool tinted;
+    static void SetUpConsole(IntPtr output){
+        var info=new ScreenInfo {Size=Marshal.SizeOf(typeof(ScreenInfo)),Colors=new uint[16]};
+        if(GetConsoleScreenBufferInfoEx(output,ref info)){
+            int[] rgb={0x06070a,0x20366d,0x0b101a,0x101a2b,0x303f54,0x374d81,0xa38264,0xaaaeb5,
+                       0x536475,0x415fbc,0x7695de,0x769cb4,0x162037,0x354475,0xcab59b,0xe5e3dc};
+            for(int i=0;i<rgb.Length;i++)info.Colors[i]=(uint)(((rgb[i]&255)<<16)|(rgb[i]&0xff00)|(rgb[i]>>16));
+            info.Window.R++;info.Window.B++;
+            tinted=SetConsoleScreenBufferInfoEx(output,ref info);
+        }
+        var font=new FontInfo {Size=Marshal.SizeOf(typeof(FontInfo))};
+        if(!GetCurrentConsoleFontEx(output,false,ref font) || font.Cell.Y<13)return;
+        int cols=Console.WindowWidth,rows=Console.WindowHeight,oldHeight=font.Cell.Y;
+        font.Cell=new Point(0,Math.Max(9,oldHeight*2/3));
+        if(!SetCurrentConsoleFontEx(output,false,ref font))return;
+        try {
+            int width=Math.Min(Console.LargestWindowWidth,cols*oldHeight/font.Cell.Y);
+            int height=Math.Min(Console.LargestWindowHeight,rows*oldHeight/font.Cell.Y);
+            if(Console.BufferWidth<width || Console.BufferHeight<height)
+                Console.SetBufferSize(Math.Max(width,Console.BufferWidth),Math.Max(height,Console.BufferHeight));
+            Console.SetWindowSize(width,height);
+        } catch(ArgumentException){} catch(System.IO.IOException){}
+    }
 
     const double Tau=Math.PI*2;
     static double Clamp(double n){return Math.Max(0,Math.Min(1,n));}
@@ -45,13 +81,14 @@ public static class KoiIntro {
     }
     sealed class Pond {
         readonly int w,h;
-        readonly double scale,angle,spread,fade;
+        readonly double scale,angle,spread,fade,light;
         readonly byte[] pixels;
         public Pond(int width,int height,double t){
             w=width;h=height*2;scale=Math.Min(w,h)*.45;
             pixels=new byte[w*h];
             angle=-.276-Travel(t);
             spread=Ease((t-8.04)/1.60);fade=Ease((t-8.15)/1.56);
+            light=Ease((t-.95)/2.45)*(1-Ease((t-8.52)/1.2));
         }
         static double Travel(double t){
             // The pair eases into the turn, hangs at the completed ring, then swims on.
@@ -110,6 +147,7 @@ public static class KoiIntro {
                     if(u<.38 && (u-.16)*(u-.16)*100+v*v*2.45<1)color=blue?15:9;
                     else if(u>.24 && u<.78 && fleck>1.28)color=blue?1:7;
                     if(u>.77 && Math.Abs(Math.Sin(19*v+3*u))>.88)color=blue?9:8;
+                    if(!blue && u>.83 && fleck>.05)color=6;
                     if(u<.10 && shade>.59 && shade<.84)color=shade>.73?15:0;
                     double px=cx+nx*off-hx,py=cy+ny*off-hy;
                     if(grow>.7 || px*px+py*py>.0125)
@@ -131,7 +169,10 @@ public static class KoiIntro {
                 double a=1.08-Math.PI*i/255,noise=Noise(i,1,12);
                 if(noise<.24)continue;
                 double r=.958+.009*Math.Sin(8*a-time*2.7);
-                for(int fish=0;fish<2;fish++)Dot(r*Math.Cos(a),r*Math.Sin(a),noise>.94?11:(noise>.48?8:1),fish,43);
+                for(int fish=0;fish<2;fish++){
+                    Dot(r*Math.Cos(a),r*Math.Sin(a),noise>.89?11:(noise>.35?8:1),fish,43);
+                    if(noise>.72)Dot((r-.022)*Math.Cos(a),(r-.022)*Math.Sin(a),1,fish,44);
+                }
             }
         }
         public Cell[] Cells(){
@@ -143,8 +184,27 @@ public static class KoiIntro {
                 string ramp=ink==8 || ink==1?".:+=*":ink==7 || ink==9?":+*#%":"+*#%@";
                 char glyph=ink==0?' ':spread>.12 && grain<spread?(grain<.4?'.':':'):
                     top==0 || bottom==0?(grain<.5?'.':':'):ramp[(int)(grain*4.99)];
+                if(top!=0 && bottom!=0 && spread<.5){
+                    // Short rows follow the terminal lettering visible on each koi.
+                    const string lettering="in balance ";
+                    if((row%6==2 || row%6==3) && w>=68)
+                        glyph=lettering[(col+row/6*3)%lettering.Length];
+                    else if(row%3==0 && ink!=1)glyph=grain<.42?'x':'+';
+                }
+                int bg=0;
+                if(tinted){
+                    double dx=(col-w*.5)/scale,dy=(row*2-h*.5)/scale;
+                    double radius=Math.Sqrt(dx*dx+dy*dy);
+                    if(ink==0 && light>.04){
+                        double halo=light*Math.Max(0,1-Math.Abs(radius-.95)*3.5);
+                        if(halo>.12 && grain<.55*halo)bg=2;
+                        if(grain>.985 && radius<1.45 && light>.32){ink=halo>.54?4:3;glyph='.';}
+                    }else if(top!=0 && bottom!=0 && fade<.48){
+                        bg=ink==15 || ink==7?4:ink==9?5:ink==1?12:0;
+                    }
+                }
                 cells[i].Glyph=(ushort)glyph;
-                cells[i].Color=(ushort)ink;
+                cells[i].Color=(ushort)(ink|(bg<<4));
             }
             return cells;
         }
@@ -155,11 +215,12 @@ public static class KoiIntro {
     }
     public static void Play(){
         Console.Title="Prestige Scanner";Console.BackgroundColor=ConsoleColor.Black;
-        Console.Clear();Console.CursorVisible=false;
-        var output=GetStdHandle(-11);var clock=Stopwatch.StartNew();
+        var output=GetStdHandle(-11);
+        SetUpConsole(output);Console.Clear();Console.CursorVisible=false;
+        var clock=Stopwatch.StartNew();
         while(clock.Elapsed.TotalSeconds<9.95){
             double time=clock.Elapsed.TotalSeconds;
-            int w=Math.Min(128,Console.WindowWidth),h=Math.Min(60,Console.WindowHeight);
+            int w=Math.Min(164,Console.WindowWidth),h=Math.Min(68,Console.WindowHeight);
             if(w<12 || h<6)return;
             int x=Console.WindowLeft+(Console.WindowWidth-w)/2,y=Console.WindowTop+(Console.WindowHeight-h)/2;
             var rect=new Rect {L=(short)x,T=(short)y,R=(short)(x+w-1),B=(short)(y+h-1)};
@@ -172,7 +233,7 @@ public static class KoiIntro {
 "@
 [KoiIntro]::Play()
 '@
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($intro))
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($intro.Replace("`r",'')))
     $psExe=Join-Path $PSHOME 'powershell.exe'
     $console=Join-Path ([Environment]::SystemDirectory) 'conhost.exe'
     try {
