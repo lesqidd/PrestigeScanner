@@ -81,25 +81,26 @@ public static class KoiIntro {
     }
     sealed class Pond {
         readonly int w,h;
-        readonly double scale,angle,spread,fade,light;
+        readonly double scale,cos,sin,spread,fade,light;
         readonly byte[] pixels;
         public Pond(int width,int height,double t){
             w=width;h=height*2;scale=Math.Min(w,h)*.45;
             pixels=new byte[w*h];
-            angle=-.276-Travel(t);
-            spread=Ease((t-8.04)/1.60);fade=Ease((t-8.15)/1.56);
-            light=Ease((t-.95)/2.45)*(1-Ease((t-8.52)/1.2));
+            double angle=-.276-Travel(t);
+            cos=Math.Cos(angle);sin=Math.Sin(angle);
+            spread=Ease((t-4.34)/1.03);fade=Ease((t-4.42)/.94);
+            light=Ease((t-.44)/1.42)*(1-Ease((t-4.57)/.77));
         }
         static double Travel(double t){
             // The pair eases into the turn, hangs at the completed ring, then swims on.
-            return 2.94*Ease((t-1.95)/2.46)+2.84*Ease((t-4.86)/3.95);
+            return 2.94*Ease((t-.92)/1.56)+2.84*Ease((t-2.60)/2.22);
         }
         // Local coordinates turn with the fish, so the scales and flecks stay on its body.
         public void Dot(double x,double y,int color,int fish,int seed){
             double n=Noise((int)Math.Round(x*180),(int)Math.Round(y*180),seed);
             if(fade>=1 || n<fade)return;
-            double a=angle+fish*Math.PI, c=Math.Cos(a),s=Math.Sin(a);
-            double dx=x*c-y*s,dy=x*s+y*c;
+            double sign=fish==0?1:-1;
+            double dx=sign*(x*cos-y*sin),dy=sign*(x*sin+y*cos);
             double drift=Noise(seed,(int)(x*97),(int)(y*113))-.5;
             dx+=spread*(.42*dx+.71*(n-.5));
             dy+=spread*(.32*dy+.61*drift);
@@ -112,17 +113,17 @@ public static class KoiIntro {
             const double headAngle=-1.73+2.72*.16;
             double headRadius=.32+.50*Math.Sin(.16*Math.PI*.72);
             double hx=headRadius*Math.Cos(headAngle),hy=headRadius*Math.Sin(headAngle);
-            double split=Ease((time-1.48)/.65), grow=Ease((time-2.02)/1.26);
-            if(time<.12)return;
+            double split=Ease((time-.59)/.39), grow=Ease((time-.92)/.80);
+            if(time<.05)return;
             if(grow<1){
                 // Both spots begin together as a dash viewed edge-on.
-                double width=.021+.091*Ease((time-.12)/.92);
-                double height=.008+.104*Ease((time-.88)/.44);
+                double width=.021+.091*Ease((time-.05)/.39);
+                double height=.008+.104*Ease((time-.34)/.26);
                 if(blue || split>0){
                     for(int j=-10;j<=10;j++)for(int k=-10;k<=10;k++){
                         if(j*j+k*k>100)continue;
                         double lx=j*.1*width,ly=k*.1*height,c=Math.Cos(.276),s=Math.Sin(.276);
-                        int ink=blue?(time>1.06 && split<.7 && j<-3?9:15):9;
+                        int ink=blue?(time>.47 && split<.7 && j<-3?9:15):9;
                         Dot(split*hx+c*lx-s*ly,split*hy+s*lx+c*ly,ink,fish,13);
                     }
                 }
@@ -130,14 +131,14 @@ public static class KoiIntro {
             if(grow<=0)return;
             // Trace the spine tail-first, layering the head over its fins.
             for(int k=88;k>=0;k--){
-                double u=k/88.0, a=-1.73+2.72*u+.26*u*u*(Travel(time)-Travel(time-.68));
+                double u=k/88.0, a=-1.73+2.72*u+.26*u*u*(Travel(time)-Travel(time-.38));
                 double radius=.32+.50*Math.Sin(u*Math.PI*.72)+.067*u*u*Math.Sin(7*u-time*4.5);
                 double cx=radius*Math.Cos(a),cy=radius*Math.Sin(a);
                 cx=hx+(cx-hx)*grow;cy=hy+(cy-hy)*grow;
                 double tx=-Math.Sin(a),ty=Math.Cos(a),nx=ty,ny=-tx;
                 double nose=Math.Min(1,u/.17);
                 double body=.275*Math.Pow(1-u,.78)*Math.Sqrt(1-(1-nose)*(1-nose));
-                if(u>.76)body+=.105*Math.Pow((u-.76)/.24,1.55);
+                if(u>.76)body+=(.13+.023*Math.Sin(6*time-2*u))*Math.Pow((u-.76)/.24,1.55);
                 body*=grow;
                 for(int j=-32;j<=32;j++){
                     double v=j/32.0, off=v*body;
@@ -148,6 +149,13 @@ public static class KoiIntro {
                     else if(u>.24 && u<.78 && fleck>1.28)color=blue?1:7;
                     if(u>.77 && Math.Abs(Math.Sin(19*v+3*u))>.88)color=blue?9:8;
                     if(!blue && u>.83 && fleck>.05)color=6;
+                    if(u>.28 && u<.73 && shade<.76){
+                        double band=v*4.5, across=band-Math.Floor(band)-.5;
+                        double arc=u*16+.5*((int)Math.Floor(band)&1)-1.7*across*across;
+                        if(arc-Math.Floor(arc)<.16)color=blue?10:15;
+                    }
+                    if(u>.19 && u<.26 && Math.Abs(u-.20-.052*v*v)<.009 && shade>.35)
+                        color=blue?1:8;
                     if(u<.10 && shade>.59 && shade<.84)color=shade>.73?15:0;
                     double px=cx+nx*off-hx,py=cy+ny*off-hy;
                     if(grow>.7 || px*px+py*py>.0125)
@@ -156,15 +164,17 @@ public static class KoiIntro {
                 if(k>22 && k<36)for(int side=-1;side<=1;side+=2){
                     double wing=Math.Sin((k-22)*Math.PI/14);
                     for(int j=0;j<18;j++){
-                        double v=j/17.0, off=side*(body*.93+.105*wing*v*grow);
-                        Dot(cx+nx*off+tx*.12*v*grow,cy+ny*off+ty*.12*v*grow,
-                            blue?(j%5==0?9:1):(j%7==0?6:7),fish,7);
+                        double v=j/17.0, beat=Math.Sin(time*5.2+fish*.65);
+                        double off=side*(body*.93+(.13+.026*beat)*wing*v*grow);
+                        double sweep=(.12-.04*beat)*v*grow;
+                        int ray=(k-22)%4==1 && v>.22 ? (blue?9:14) : (blue?1:6);
+                        Dot(cx+nx*off+tx*sweep,cy+ny*off+ty*sweep,ray,fish,7);
                     }
                 }
             }
         }
         public void Ripple(double time){
-            double growth=Ease((time-3.28)/1.04);
+            double growth=Ease((time-1.68)/.68);
             for(int i=0;i<255*growth;i++){
                 double a=1.08-Math.PI*i/255,noise=Noise(i,1,12);
                 if(noise<.24)continue;
@@ -218,7 +228,7 @@ public static class KoiIntro {
         var output=GetStdHandle(-11);
         SetUpConsole(output);Console.Clear();Console.CursorVisible=false;
         var clock=Stopwatch.StartNew();
-        while(clock.Elapsed.TotalSeconds<9.95){
+        while(clock.Elapsed.TotalSeconds<5.45){
             double time=clock.Elapsed.TotalSeconds;
             int w=Math.Min(164,Console.WindowWidth),h=Math.Min(68,Console.WindowHeight);
             if(w<12 || h<6)return;
@@ -233,7 +243,8 @@ public static class KoiIntro {
 "@
 [KoiIntro]::Play()
 '@
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($intro.Replace("`r",'')))
+    $launchText=[regex]::Replace($intro.Replace("`r",''),'(?m)^[ \t]+','')
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($launchText))
     $psExe=Join-Path $PSHOME 'powershell.exe'
     $console=Join-Path ([Environment]::SystemDirectory) 'conhost.exe'
     try {
