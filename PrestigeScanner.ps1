@@ -45,36 +45,63 @@ public static class KoiIntro {
     }
     sealed class Pond {
         readonly int w,h;
-        readonly double scale,angle,spread,fade,appear;
+        readonly double scale,angle,spread,fade;
         readonly byte[] pixels;
         public Pond(int width,int height,double t){
             w=width;h=height*2;scale=Math.Min(w,h)*.45;
             pixels=new byte[w*h];
-            angle=-.47+t*1.24;appear=Ease(t/.76);spread=Ease((t-3.7)/1.16);fade=Ease((t-3.73)/1.18);
+            angle=-.276-Travel(t);
+            spread=Ease((t-8.04)/1.60);fade=Ease((t-8.15)/1.56);
+        }
+        static double Travel(double t){
+            // The pair eases into the turn, hangs at the completed ring, then swims on.
+            return 2.94*Ease((t-1.95)/2.46)+2.84*Ease((t-4.86)/3.95);
         }
         // Local coordinates turn with the fish, so the scales and flecks stay on its body.
         public void Dot(double x,double y,int color,int fish,int seed){
             double n=Noise((int)Math.Round(x*180),(int)Math.Round(y*180),seed);
-            if(n>appear || n<fade)return;
+            if(fade>=1 || n<fade)return;
             double a=angle+fish*Math.PI, c=Math.Cos(a),s=Math.Sin(a);
             double dx=x*c-y*s,dy=x*s+y*c;
-            dx+=(fish==0?-1:1)*.33*(1-appear);
-            dx+=spread*(.42*dx+1.10*(n-.5));
-            dy+=spread*(.42*dy+.85*(Noise(seed,(int)(x*97),(int)(y*113))-.5));
+            double drift=Noise(seed,(int)(x*97),(int)(y*113))-.5;
+            dx+=spread*(.42*dx+.71*(n-.5));
+            dy+=spread*(.32*dy+.61*drift);
+            if(spread>.18 && n<.34+.59*spread)color=fish==0?1:(drift>.12?6:8);
             int col=(int)Math.Round(w*.5+scale*dx),row=(int)Math.Round(h*.5+scale*dy);
             if(col>=0 && col<w && row>=0 && row<h)pixels[row*w+col]=(byte)color;
         }
         public void PaintFish(int fish,double time){
             bool blue=fish==0;
+            const double headAngle=-1.73+2.72*.16;
+            double headRadius=.32+.50*Math.Sin(.16*Math.PI*.72);
+            double hx=headRadius*Math.Cos(headAngle),hy=headRadius*Math.Sin(headAngle);
+            double split=Ease((time-1.48)/.65), grow=Ease((time-2.02)/1.26);
+            if(time<.12)return;
+            if(grow<1){
+                // Both spots begin together as a dash viewed edge-on.
+                double width=.021+.091*Ease((time-.12)/.92);
+                double height=.008+.104*Ease((time-.88)/.44);
+                if(blue || split>0){
+                    for(int j=-10;j<=10;j++)for(int k=-10;k<=10;k++){
+                        if(j*j+k*k>100)continue;
+                        double lx=j*.1*width,ly=k*.1*height,c=Math.Cos(.276),s=Math.Sin(.276);
+                        int ink=blue?(time>1.06 && split<.7 && j<-3?9:15):9;
+                        Dot(split*hx+c*lx-s*ly,split*hy+s*lx+c*ly,ink,fish,13);
+                    }
+                }
+            }
+            if(grow<=0)return;
             // Trace the spine tail-first, layering the head over its fins.
             for(int k=88;k>=0;k--){
-                double u=k/88.0, a=-1.73+2.72*u;
-                double radius=.32+.50*Math.Sin(u*Math.PI*.72)+.074*u*u*Math.Sin(7*u-time*5.7);
+                double u=k/88.0, a=-1.73+2.72*u+.26*u*u*(Travel(time)-Travel(time-.68));
+                double radius=.32+.50*Math.Sin(u*Math.PI*.72)+.067*u*u*Math.Sin(7*u-time*4.5);
                 double cx=radius*Math.Cos(a),cy=radius*Math.Sin(a);
+                cx=hx+(cx-hx)*grow;cy=hy+(cy-hy)*grow;
                 double tx=-Math.Sin(a),ty=Math.Cos(a),nx=ty,ny=-tx;
                 double nose=Math.Min(1,u/.17);
                 double body=.275*Math.Pow(1-u,.78)*Math.Sqrt(1-(1-nose)*(1-nose));
                 if(u>.76)body+=.105*Math.Pow((u-.76)/.24,1.55);
+                body*=grow;
                 for(int j=-32;j<=32;j++){
                     double v=j/32.0, off=v*body;
                     if(u>.84 && Math.Abs(v)<(u-.84)*2.6)continue;
@@ -84,25 +111,27 @@ public static class KoiIntro {
                     else if(u>.24 && u<.78 && fleck>1.28)color=blue?1:7;
                     if(u>.77 && Math.Abs(Math.Sin(19*v+3*u))>.88)color=blue?9:8;
                     if(u<.10 && shade>.59 && shade<.84)color=shade>.73?15:0;
-                    Dot(cx+nx*off,cy+ny*off,color,fish,13);
+                    double px=cx+nx*off-hx,py=cy+ny*off-hy;
+                    if(grow>.7 || px*px+py*py>.0125)
+                        Dot(cx+nx*off,cy+ny*off,color,fish,13);
                 }
                 if(k>22 && k<36)for(int side=-1;side<=1;side+=2){
                     double wing=Math.Sin((k-22)*Math.PI/14);
                     for(int j=0;j<18;j++){
-                        double v=j/17.0, off=side*(body*.93+.105*wing*v);
-                        Dot(cx+nx*off+tx*.12*v,cy+ny*off+ty*.12*v,
+                        double v=j/17.0, off=side*(body*.93+.105*wing*v*grow);
+                        Dot(cx+nx*off+tx*.12*v*grow,cy+ny*off+ty*.12*v*grow,
                             blue?(j%5==0?9:1):(j%7==0?6:7),fish,7);
                     }
                 }
             }
         }
         public void Ripple(double time){
-            double growth=Ease((time-.58)/.62);
-            for(int i=0;i<510*growth;i++){
-                double a=Tau*i/510,noise=Noise(i,1,12);
+            double growth=Ease((time-3.28)/1.04);
+            for(int i=0;i<255*growth;i++){
+                double a=1.08-Math.PI*i/255,noise=Noise(i,1,12);
                 if(noise<.24)continue;
                 double r=.958+.009*Math.Sin(8*a-time*2.7);
-                Dot(r*Math.Cos(a),r*Math.Sin(a),noise>.87?11:(noise>.48?8:1),0,43);
+                for(int fish=0;fish<2;fish++)Dot(r*Math.Cos(a),r*Math.Sin(a),noise>.94?11:(noise>.48?8:1),fish,43);
             }
         }
         public Cell[] Cells(){
@@ -112,7 +141,8 @@ public static class KoiIntro {
                 int ink=top!=0?top:bottom;
                 double grain=Noise(col,row,29);
                 string ramp=ink==8 || ink==1?".:+=*":ink==7 || ink==9?":+*#%":"+*#%@";
-                char glyph=ink==0?' ':top==0 || bottom==0?(grain<.5?'.':':'):ramp[(int)(grain*4.99)];
+                char glyph=ink==0?' ':spread>.12 && grain<spread?(grain<.4?'.':':'):
+                    top==0 || bottom==0?(grain<.5?'.':':'):ramp[(int)(grain*4.99)];
                 cells[i].Glyph=(ushort)glyph;
                 cells[i].Color=(ushort)ink;
             }
@@ -127,7 +157,7 @@ public static class KoiIntro {
         Console.Title="Prestige Scanner";Console.BackgroundColor=ConsoleColor.Black;
         Console.Clear();Console.CursorVisible=false;
         var output=GetStdHandle(-11);var clock=Stopwatch.StartNew();
-        while(clock.Elapsed.TotalSeconds<5.1){
+        while(clock.Elapsed.TotalSeconds<9.95){
             double time=clock.Elapsed.TotalSeconds;
             int w=Math.Min(128,Console.WindowWidth),h=Math.Min(60,Console.WindowHeight);
             if(w<12 || h<6)return;
