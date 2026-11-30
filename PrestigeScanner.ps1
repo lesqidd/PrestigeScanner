@@ -18,36 +18,129 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess) 
 function Start-KoiIntro {
     if (!$Host.UI -or [Console]::IsOutputRedirected -or ![Environment]::UserInteractive) { return }
     $intro = @'
-$ErrorActionPreference='Stop'
-$Host.UI.RawUI.WindowTitle='Prestige Scanner'
-$packed=[Convert]::FromBase64String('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')
-$stream=[IO.Compression.GZipStream]::new([IO.MemoryStream]::new($packed),[IO.Compression.CompressionMode]::Decompress)
-$reader=[IO.StreamReader]::new($stream)
-try { $frames=$reader.ReadToEnd() } finally { $reader.Dispose() }
-$width=54
-$height=20
-if([Console]::WindowWidth -lt $width+1 -or [Console]::WindowHeight -lt $height+1){return}
-$x=[Console]::WindowLeft+[int][Math]::Floor(([Console]::WindowWidth-$width)/2)
-$y=[Console]::WindowTop+[int][Math]::Floor(([Console]::WindowHeight-$height)/2)
-$ink=@(' ','.','+','#','o','.',':','%','o')
-$colors=@([ConsoleColor]::Black,[ConsoleColor]::Cyan,[ConsoleColor]::Blue,[ConsoleColor]::Blue,[ConsoleColor]::White,[ConsoleColor]::Gray,[ConsoleColor]::Gray,[ConsoleColor]::White,[ConsoleColor]::DarkBlue)
-[Console]::BackgroundColor=[ConsoleColor]::Black
-[Console]::Clear()
-[Console]::CursorVisible=$false
-$clock=[Diagnostics.Stopwatch]::StartNew()
-for($frame=0;$frame -lt 42;$frame++){
-    for($row=0;$row -lt $height;$row++){
-        [Console]::SetCursorPosition($x,$y+$row)
-        $line=$frames.Substring(($frame*$height+$row)*$width,$width)
-        foreach($run in [regex]::Matches($line,'([0-8])\1*')){
-            $index=[int]::Parse($run.Groups[1].Value)
-            [Console]::ForegroundColor=$colors[$index]
-            [Console]::Write(($ink[$index]*$run.Length))
+$ErrorActionPreference="Stop"
+Add-Type -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class KoiIntro {
+    [StructLayout(LayoutKind.Sequential)] struct Point { public short X,Y; public Point(int x,int y){X=(short)x;Y=(short)y;} }
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public short L,T,R,B; }
+    [StructLayout(LayoutKind.Explicit,Size=4)] public struct Cell {
+        [FieldOffset(0)] public ushort Glyph;
+        [FieldOffset(2)] public ushort Color;
+    }
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int code);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool WriteConsoleOutputW(IntPtr h,Cell[] cells,Point size,Point origin,ref Rect rect);
+
+    const double Tau=Math.PI*2;
+    static double Clamp(double n){return Math.Max(0,Math.Min(1,n));}
+    static double Ease(double n){n=Clamp(n);return n*n*(3-2*n);}
+    static double Noise(int x,int y,int seed){
+        uint v=unchecked((uint)(x*73856093 ^ y*19349663 ^ seed*83492791));
+        v^=v>>16;v*=0x7feb352d;v^=v>>15;return (v&65535)/65535.0;
+    }
+    sealed class Pond {
+        readonly int w,h;
+        readonly double scale,angle,spread,fade,appear;
+        readonly byte[] pixels;
+        public Pond(int width,int height,double t){
+            w=width;h=height*2;scale=Math.Min(w,h)*.45;
+            pixels=new byte[w*h];
+            angle=-.47+t*1.24;appear=Ease(t/.76);spread=Ease((t-3.7)/1.16);fade=Ease((t-3.73)/1.18);
+        }
+        // Local coordinates turn with the fish, so the scales and flecks stay on its body.
+        public void Dot(double x,double y,int color,int fish,int seed){
+            double n=Noise((int)Math.Round(x*180),(int)Math.Round(y*180),seed);
+            if(n>appear || n<fade)return;
+            double a=angle+fish*Math.PI, c=Math.Cos(a),s=Math.Sin(a);
+            double dx=x*c-y*s,dy=x*s+y*c;
+            dx+=(fish==0?-1:1)*.33*(1-appear);
+            dx+=spread*(.42*dx+1.10*(n-.5));
+            dy+=spread*(.42*dy+.85*(Noise(seed,(int)(x*97),(int)(y*113))-.5));
+            int col=(int)Math.Round(w*.5+scale*dx),row=(int)Math.Round(h*.5+scale*dy);
+            if(col>=0 && col<w && row>=0 && row<h)pixels[row*w+col]=(byte)color;
+        }
+        public void PaintFish(int fish,double time){
+            bool blue=fish==0;
+            // Trace the spine tail-first, layering the head over its fins.
+            for(int k=88;k>=0;k--){
+                double u=k/88.0, a=-1.73+2.72*u;
+                double radius=.32+.50*Math.Sin(u*Math.PI*.72)+.074*u*u*Math.Sin(7*u-time*5.7);
+                double cx=radius*Math.Cos(a),cy=radius*Math.Sin(a);
+                double tx=-Math.Sin(a),ty=Math.Cos(a),nx=ty,ny=-tx;
+                double nose=Math.Min(1,u/.17);
+                double body=.275*Math.Pow(1-u,.78)*Math.Sqrt(1-(1-nose)*(1-nose));
+                if(u>.76)body+=.105*Math.Pow((u-.76)/.24,1.55);
+                for(int j=-32;j<=32;j++){
+                    double v=j/32.0, off=v*body;
+                    if(u>.84 && Math.Abs(v)<(u-.84)*2.6)continue;
+                    double shade=Math.Abs(v), fleck=Math.Sin(25*u+2.1*v)+.74*Math.Cos(8*v-8*u);
+                    int color=blue?(shade>.80?1:9):(shade>.86?8:(shade>.56?7:15));
+                    if(u<.38 && (u-.16)*(u-.16)*100+v*v*2.45<1)color=blue?15:9;
+                    else if(u>.24 && u<.78 && fleck>1.28)color=blue?1:7;
+                    if(u>.77 && Math.Abs(Math.Sin(19*v+3*u))>.88)color=blue?9:8;
+                    if(u<.10 && shade>.59 && shade<.84)color=shade>.73?15:0;
+                    Dot(cx+nx*off,cy+ny*off,color,fish,13);
+                }
+                if(k>22 && k<36)for(int side=-1;side<=1;side+=2){
+                    double wing=Math.Sin((k-22)*Math.PI/14);
+                    for(int j=0;j<18;j++){
+                        double v=j/17.0, off=side*(body*.93+.105*wing*v);
+                        Dot(cx+nx*off+tx*.12*v,cy+ny*off+ty*.12*v,
+                            blue?(j%5==0?9:1):(j%7==0?6:7),fish,7);
+                    }
+                }
+            }
+        }
+        public void Ripple(double time){
+            double growth=Ease((time-.58)/.62);
+            for(int i=0;i<510*growth;i++){
+                double a=Tau*i/510,noise=Noise(i,1,12);
+                if(noise<.24)continue;
+                double r=.958+.009*Math.Sin(8*a-time*2.7);
+                Dot(r*Math.Cos(a),r*Math.Sin(a),noise>.87?11:(noise>.48?8:1),0,43);
+            }
+        }
+        public Cell[] Cells(){
+            Cell[] cells=new Cell[w*h/2];
+            for(int row=0;row<h/2;row++)for(int col=0;col<w;col++){
+                int i=row*w+col,top=pixels[2*row*w+col],bottom=pixels[(2*row+1)*w+col];
+                int ink=top!=0?top:bottom;
+                double grain=Noise(col,row,29);
+                string ramp=ink==8 || ink==1?".:+=*":ink==7 || ink==9?":+*#%":"+*#%@";
+                char glyph=ink==0?' ':top==0 || bottom==0?(grain<.5?'.':':'):ramp[(int)(grain*4.99)];
+                cells[i].Glyph=(ushort)glyph;
+                cells[i].Color=(ushort)ink;
+            }
+            return cells;
         }
     }
-    $delay=($frame+1)*65-$clock.ElapsedMilliseconds
-    if($delay -gt 0){Start-Sleep -Milliseconds $delay}
+    public static Cell[] Frame(int w,int h,double time){
+        var pond=new Pond(w,h,time);
+        pond.Ripple(time);pond.PaintFish(0,time);pond.PaintFish(1,time);return pond.Cells();
+    }
+    public static void Play(){
+        Console.Title="Prestige Scanner";Console.BackgroundColor=ConsoleColor.Black;
+        Console.Clear();Console.CursorVisible=false;
+        var output=GetStdHandle(-11);var clock=Stopwatch.StartNew();
+        while(clock.Elapsed.TotalSeconds<5.1){
+            double time=clock.Elapsed.TotalSeconds;
+            int w=Math.Min(128,Console.WindowWidth),h=Math.Min(60,Console.WindowHeight);
+            if(w<12 || h<6)return;
+            int x=Console.WindowLeft+(Console.WindowWidth-w)/2,y=Console.WindowTop+(Console.WindowHeight-h)/2;
+            var rect=new Rect {L=(short)x,T=(short)y,R=(short)(x+w-1),B=(short)(y+h-1)};
+            if(!WriteConsoleOutputW(output,Frame(w,h,time),new Point(w,h),new Point(0,0),ref rect))return;
+            int wait=33-(int)(clock.ElapsedMilliseconds-time*1000);
+            if(wait>0)Thread.Sleep(wait);
+        }
+    }
 }
+"@
+[KoiIntro]::Play()
 '@
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($intro))
     $psExe=Join-Path $PSHOME 'powershell.exe'
@@ -89,7 +182,7 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV26 {
+public class PrestigeConsoleScannerV27 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
@@ -136,6 +229,7 @@ public class PrestigeConsoleScannerV26 {
             string detail=line.Substring(split);
             switch(kind){
                 case "REFERENCE BYTES": Paint("[REFERENCE CLASS BYTES]",ConsoleColor.Red,detail,true);return;
+                case "JVM FRAME": Paint("[JVM STACK]",ConsoleColor.Yellow,detail,true,true);return;
                 case "EXACT": Paint("[DIRECT PRESTIGE MATCH]",ConsoleColor.Red,detail,true);return;
                 case "FILE INDICATOR": Paint("[FILE INDICATOR]",ConsoleColor.Yellow,detail,true,true);return;
                 case "SUSPECTED INJECTION": Paint("[SUSPECTED INJECTION]",ConsoleColor.Red,detail,true);return;
@@ -384,6 +478,19 @@ public class PrestigeConsoleScannerV26 {
         return null;
     }
     static readonly Dictionary<int,long> LoadedSchedulerPids=new Dictionary<int,long>();
+    static readonly Dictionary<int,Tuple<long,int>> StackFrames=new Dictionary<int,Tuple<long,int>>();
+    static void AcceptStackFrame(string record) {
+        string[] parts=record.Split('@');
+        int pid;long ticks;
+        if(parts.Length!=3 || !int.TryParse(parts[0],out pid) || !long.TryParse(parts[1],out ticks) ||
+           ticks<0 || ticks>DateTime.MaxValue.Ticks || !gamePids.Contains(pid) || !SameLiveProcess(pid,new DateTime(ticks,DateTimeKind.Utc)))return;
+        int bit=parts[2]=="util"?1:parts[2]=="sched"?2:0;
+        if(bit==0)return;
+        Tuple<long,int> previous;
+        int combined=StackFrames.TryGetValue(pid,out previous) && previous.Item1==ticks?previous.Item2|bit:bit;
+        StackFrames[pid]=Tuple.Create(ticks,combined);
+        Hit("JVM FRAME | Minecraft PID "+pid+" | JVM thread stack contains net.taskflow."+parts[2]+".TaskScheduler | class name attribution only");
+    }
     static int NativeTraceLevel(int mask) {
         int legacyPair=3<<Markers.Length;
         if((mask&3)!=0 || (mask&legacyPair)==legacyPair ||
@@ -606,6 +713,11 @@ public class PrestigeConsoleScannerV26 {
                 } catch(System.ComponentModel.Win32Exception){Log("Coverage incomplete: Minecraft thread check");}
                   catch(InvalidOperationException){Log("Coverage incomplete: Minecraft thread check");}
                 ReportSessionMarkers(pid,mask);
+                Tuple<long,int> frames;DateTime sampledStart;
+                if(StackFrames.TryGetValue(pid,out frames) && GameStarts.TryGetValue(pid,out sampledStart) && frames.Item1==sampledStart.Ticks){
+                    for(int i=0;i<ClassVersions.Length;i++)if((frames.Item2 & classMatches & (1<<i))!=0)
+                        Hit("LINKED | Minecraft PID "+pid+" | TaskScheduler "+ClassVersions[i]+" stack frame and exact reference class bytes in this JVM | executing class origin unverified");
+                }
                 if(gamePids.Contains(pid)){
                     string nativeHost;
                     Log("Session evidence | PID "+pid+" | hostname in native module: "+
@@ -632,13 +744,46 @@ public class PrestigeConsoleScannerV26 {
         Buffer.BlockCopy(b,8,src,0,src.Length);
         return RtlDecompressBufferEx(4,output,capacity,src,src.Length,out w,new byte[Math.Max(c,d)])==0 && w==capacity ? output:null;
     }
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    static extern bool GetVolumeInformation(string root,StringBuilder name,uint capacity,out uint serial,out uint maxName,out uint flags,StringBuilder fs,uint fsCapacity);
+    static readonly Regex PrefetchVolume=new Regex(@"^\\VOLUME\{[0-9a-f]{16}-([0-9a-f]{8})\}\\",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    static string ResolvePrefetchJar(string reference,Dictionary<string,string> devices,Dictionary<string,string> serials) {
+        string drive=null,relative=null;
+        var volume=PrefetchVolume.Match(reference);
+        if(volume.Success){
+            if(!serials.TryGetValue(volume.Groups[1].Value,out drive) || drive==null)return null;
+            relative=reference.Substring(volume.Length);
+        }else foreach(var pair in devices){
+            string prefix=reference.StartsWith(pair.Key+"\\",StringComparison.OrdinalIgnoreCase)?pair.Key+"\\":pair.Value;
+            if(!reference.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))continue;
+            drive=pair.Key;relative=reference.Substring(prefix.Length);break;
+        }
+        if(String.IsNullOrEmpty(relative) || relative.IndexOfAny(new[]{':','/','*','?','"','<','>','|'})>=0)return null;
+        if(relative.Split('\\').Any(part=>part.Length==0 || part=="." || part==".." || part.TrimEnd(' ','.')!=part))return null;
+        return drive+"\\"+relative;
+    }
+    static bool HasLinkedComponent(string path){
+        string current=Path.GetPathRoot(path);
+        foreach(string component in path.Substring(current.Length).Split('\\')){
+            current=Path.Combine(current,component);
+            if((File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0)return true;
+        }
+        return false;
+    }
     static void Prefetch() {
         int read=0, skipped=0, references=0;
         var volumes=new Dictionary<string,string>();
+        var serials=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        int unresolved=0;
         foreach(var d in DriveInfo.GetDrives()){
             if(d.DriveType!=DriveType.Fixed)continue;
             string letter=d.Name.Substring(0,2);var device=new StringBuilder(1024);
             if(QueryDosDevice(letter,device,device.Capacity)!=0)volumes[letter]=device.ToString()+"\\";
+            uint serial,maxName,flags;
+            if(GetVolumeInformation(d.Name,null,0,out serial,out maxName,out flags,null,0)){
+                string id=serial.ToString("X8");
+                serials[id]=serials.ContainsKey(id)?null:letter;
+            }
         }
         var checkedPaths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var f in Directory.EnumerateFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Prefetch"),"*.pf")) {
@@ -651,24 +796,22 @@ public class PrestigeConsoleScannerV26 {
                 if(offset<0 || length<0 || (length%2)!=0 || (long)offset+length>b.Length){skipped++;continue;}
                 read++;
                 foreach(string s in Encoding.Unicode.GetString(b,offset,length).Split('\0')) {
-                    if(String.Equals(Path.GetFileName(s),"taskflow-2.5.15.jar",StringComparison.OrdinalIgnoreCase)) Hit("REVIEW | Prefetch filename lead | "+name+" | "+s+" | filename evidence only");
                     if(!s.EndsWith(".jar",StringComparison.OrdinalIgnoreCase)) continue;
+                    if(s.EndsWith(@"\taskflow-2.5.15.jar",StringComparison.OrdinalIgnoreCase) || s.EndsWith(@"\taskflow-2.2.5.jar",StringComparison.OrdinalIgnoreCase))
+                        Hit("REVIEW | Prefetch filename lead | "+name+" | "+s+" | filename evidence only");
                     references++;
-                    // Resolve the Prefetch volume before opening the file.
-                    foreach(var map in volumes) {
-                        string letter=map.Key, prefix=map.Value;
-                        string path=s.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)?letter+"\\"+s.Substring(prefix.Length):null;
-                        if(s.StartsWith(letter+"\\",StringComparison.OrdinalIgnoreCase)) path=s;
-                        if(path==null || !checkedPaths.Add(path) || !File.Exists(path)) continue;
-                        try {
-                            if(new FileInfo(path).Length<=4*1024*1024 && LoaderStructure(path))
-                                Hit("FILE INDICATOR | Prefetch-referenced JAR currently matches loader structure | "+name+" | "+path);
-                        } catch(InvalidDataException){skipped++;}
-                    }
+                    string path=ResolvePrefetchJar(s,volumes,serials);
+                    if(path==null){unresolved++;continue;}
+                    if(!checkedPaths.Add(path))continue;
+                    try {
+                        if(!HasLinkedComponent(path) && new FileInfo(path).Length<=4*1024*1024 && LoaderStructure(path))
+                            Hit("FILE INDICATOR | Prefetch-referenced JAR currently matches loader structure | "+name+" | "+path);
+                    } catch(FileNotFoundException){} catch(DirectoryNotFoundException){} catch(InvalidDataException){skipped++;}
+                      catch(IOException){skipped++;} catch(UnauthorizedAccessException){skipped++;} catch(ArgumentException){skipped++;}
                 }
             } catch(IOException){skipped++;} catch(UnauthorizedAccessException){skipped++;}
         }
-        Log("Prefetch records parsed: "+read+"; JAR references: "+references+"; resolved JAR paths checked or attempted: "+checkedPaths.Count+"; skips/errors: "+skipped);
+        Log("Prefetch records parsed: "+read+"; JAR references: "+references+"; unique resolved paths attempted: "+checkedPaths.Count+"; unresolved references: "+unresolved+"; skips/errors: "+skipped);
     }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern uint QueryDosDevice(string device,StringBuilder target,int size);
     static bool SameLiveProcess(int pid,DateTime start) {
@@ -876,13 +1019,15 @@ public class PrestigeConsoleScannerV26 {
         else if(label!=null) Log(Environment.NewLine+"--- "+label+" ---");
         try {action();} catch(Exception e){Log("Coverage incomplete: "+(label??"File scan")+" - "+e.Message);}
     }
-    public static int Scan(string[] args,int[] minecraftIds,string[] extra) { LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
+    public static int Scan(string[] args,int[] minecraftIds,string[] extra) { StackFrames.Clear(); LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
         try {
             string mode=args.Length>0?args[0]:Console.ReadLine();
             if(mode!="1" && mode!="2" && mode!="3"){Console.WriteLine("Choose 1, 2 or 3.");return 2;}
             Log("Prestige Scanner | UTC "+DateTime.UtcNow.ToString("u")+" | mode "+mode);
             Log("EXACT = known loader bytes/hash; LINKED = attributed event; REVIEW/GENERIC = lead. No match cannot clear a player.");
             foreach(string line in extra) {
+                const string stack="JVM stack sample | ";
+                if(line.StartsWith(stack,StringComparison.Ordinal)){AcceptStackFrame(line.Substring(stack.Length));continue;}
                 const string loaded="REVIEW | JVM reports the reference TaskScheduler class loaded | PID ";
                 if(line.StartsWith(loaded,StringComparison.Ordinal)){
                     string[] identity=line.Substring(loaded.Length).Split('@');
@@ -912,7 +1057,7 @@ public class PrestigeConsoleScannerV26 {
             foreach(int pid in minecraftIds.Distinct().Where(id=>mode!="2")){
                 string tag=" | Minecraft PID "+pid+" | ";
                 var evidence=new List<string>();
-                foreach(string kind in new[]{"LINKED","REFERENCE BYTES","SUSPECTED INJECTION"}){
+                foreach(string kind in new[]{"LINKED","REFERENCE BYTES","JVM FRAME","SUSPECTED INJECTION"}){
                     string prefix=kind+tag;
                     evidence.AddRange(Findings.Where(f=>f.StartsWith(prefix,StringComparison.Ordinal)).OrderBy(f=>f,StringComparer.Ordinal)
                         .Select(f=>kind+" | "+f.Substring(prefix.Length)));
@@ -930,7 +1075,7 @@ public class PrestigeConsoleScannerV26 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV26' -as [type])) {
+if (!('PrestigeConsoleScannerV27' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -968,6 +1113,10 @@ function Find-JvmDiagnostic([string]$image) {
         if((Get-AuthenticodeSignature -LiteralPath $candidate).Status -eq 'Valid'){return $candidate}
     }
 }
+function Get-SchedulerFrames([string]$data){
+    $pattern='(?m)^[ \t]+at (?:[\w.$@/\-]+/)?net\.taskflow\.(util|sched)\.TaskScheduler\.[\w$<>]+\([^\r\n()]*\)\r?$'
+    [regex]::Matches($data,$pattern) | ForEach-Object {$_.Groups[1].Value} | Sort-Object -Unique
+}
 function Get-GameDiagnostics($row) {
     $gameId = [int]$row.ProcessId
     $cmd = [string]$row.CommandLine
@@ -992,7 +1141,9 @@ function Get-GameDiagnostics($row) {
     }
     $identityProcess=Get-Process -Id $gameId -ErrorAction Stop
     try { $startTicks=$identityProcess.StartTime.ToUniversalTime().Ticks } finally { $identityProcess.Dispose() }
-    foreach ($query in 'VM.classloaders','VM.class_hierarchy net.taskflow.sched.TaskScheduler','VM.class_hierarchy net.taskflow.util.TaskScheduler') {
+    $inspectStack=$false
+    foreach ($query in 'VM.class_hierarchy net.taskflow.sched.TaskScheduler','VM.class_hierarchy net.taskflow.util.TaskScheduler','Thread.print','VM.classloaders') {
+        if($query -eq 'Thread.print' -and !$inspectStack){continue}
         $info = New-Object Diagnostics.ProcessStartInfo
         $info.FileName=$tool
         $info.Arguments="$gameId $query"
@@ -1008,12 +1159,22 @@ function Get-GameDiagnostics($row) {
             $stderr=$proc.StandardError.ReadToEndAsync()
             if (!$proc.WaitForExit(8000)) {
                 try { $proc.Kill() } catch {}
-                "Coverage incomplete: Java diagnostic timed out for PID $gameId"
+                "Coverage incomplete: $query timed out for PID $gameId"
                 return
             }
             $data=$stdout.GetAwaiter().GetResult()
-            if($proc.ExitCode -ne 0 -or $data -match '(?i)unknown diagnostic command|diagnosticcommandexception') { "Coverage incomplete: $query unavailable in PID $gameId"; continue }
+            if($proc.ExitCode -ne 0 -or $data -match '(?i)unknown diagnostic command|diagnosticcommandexception') {
+                if($query -like 'VM.class_hierarchy *'){$inspectStack=$true}
+                "Coverage incomplete: $query unavailable in PID $gameId"; continue
+            }
+            if($query -eq 'Thread.print'){
+                foreach($package in @(Get-SchedulerFrames $data)){
+                    "JVM stack sample | ${gameId}@${startTicks}@$package"
+                }
+                continue
+            }
             if($query -like 'VM.class_hierarchy *' -and $data -match '(?im)^[ \t|+\-]*net[./]taskflow[./](?:sched|util)[./]TaskScheduler(?:[/@ \t].*)?\r?$') {
+                $inspectStack=$true
                 "REVIEW | JVM reports the reference TaskScheduler class loaded | PID ${gameId}@$startTicks"
             } else { "Java diagnostics | PID $gameId | checked $query" }
         } finally {$proc.Dispose()}
@@ -1073,5 +1234,5 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV26]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV27]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
