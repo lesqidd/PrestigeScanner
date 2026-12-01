@@ -269,12 +269,13 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV28 {
+public class PrestigeConsoleScannerV29 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
     const int NativeImageSize=46555136;
     const string NativeFileHash="3BDACDCB462BD9F763D9CF20C28563FEA08C1BD8D06E893A8DC9FC72E7D459C2";
+    const int NativeFileSize=26091360;
     const string Host = "api.prestigeclient.vip";
     static readonly Encoding Bytes = Encoding.GetEncoding(28591);
     static readonly HashSet<string> Findings = new HashSet<string>();
@@ -297,19 +298,29 @@ public class PrestigeConsoleScannerV28 {
         } finally {Console.ForegroundColor=original;}
     }
     static readonly object OutputLock=new object();
-    static void Heading(string title) {
+    static void Heading(string title,bool major=true,string suffix="") {
         lock(OutputLock) {
             Console.WriteLine();
-            Paint(title,ConsoleColor.White,bold:true);
-            Paint(new string('=',title.Length),ConsoleColor.Cyan);
+            title=title.ToUpperInvariant();
+            string line=title+suffix;
+            if(Console.IsOutputRedirected){Console.WriteLine(line);return;}
+            int width=0;
+            try{width=Console.WindowWidth;}catch(IOException){}
+            bool doubleWidth=width>line.Length*2 && SupportsAnsi() && !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WT_SESSION"));
+            if(doubleWidth)Console.Write("\u001b#6");
+            else if(width>line.Length+title.Length)
+                line=String.Join(" ",title.ToCharArray())+suffix;
+            Paint(line,major?ConsoleColor.White:ConsoleColor.Cyan,bold:true);
+            if(doubleWidth)Console.Write("\u001b#5");
+            int columns=doubleWidth?line.Length*2:line.Length;
+            Paint(new string(major?'=':'-',Math.Min(columns,Math.Max(0,width-1))),ConsoleColor.DarkCyan);
         }
     }
     static void Log(string s) { lock(OutputLock) LogLine(s); }
     static void LogLine(string s) {
         string line=s.TrimStart('\r','\n');
-        if(line.StartsWith("--- ") && line.EndsWith(" ---")){
-            Console.WriteLine();
-            Paint(line,ConsoleColor.Cyan,bold:true);
+        if(line.Length>=8 && line.StartsWith("--- ") && line.EndsWith(" ---")){
+            Heading(line.Substring(4,line.Length-8),false);
             return;
         }
         int split=line.IndexOf(" | ",StringComparison.Ordinal);
@@ -319,6 +330,8 @@ public class PrestigeConsoleScannerV28 {
             switch(kind){
                 case "REFERENCE BYTES": Paint("[REFERENCE CLASS BYTES]",ConsoleColor.Red,detail,true);return;
                 case "NATIVE FILE MATCH": Paint("[PRESTIGE NATIVE MODULE]",ConsoleColor.Red,detail,true);return;
+                case "PAST LOAD": Paint("[RECORDED MODULE LOAD]",ConsoleColor.Red,detail,true);return;
+                case "PAST LOAD LEAD": Paint("[RECORDED MODULE LEAD]",ConsoleColor.Yellow,detail,true,true);return;
                 case "MODULE INDICATOR": Paint("[MODULE INDICATOR]",ConsoleColor.Yellow,detail,true,true);return;
                 case "JVM FRAME": Paint("[JVM STACK]",ConsoleColor.Yellow,detail,true,true);return;
                 case "EXACT": Paint("[DIRECT PRESTIGE MATCH]",ConsoleColor.Red,detail,true);return;
@@ -349,7 +362,12 @@ public class PrestigeConsoleScannerV28 {
         }
         return null;
     }
-    static bool Java(string path) { string n=Path.GetFileName(path).ToLowerInvariant(); return n=="java.exe" || n=="javaw.exe"; }
+    static bool Java(string path) {
+        if(String.IsNullOrEmpty(path))return false;
+        int slash=Math.Max(path.LastIndexOf('\\'),path.LastIndexOf('/'));
+        string name=path.Substring(slash+1);
+        return name.Equals("java.exe",StringComparison.OrdinalIgnoreCase) || name.Equals("javaw.exe",StringComparison.OrdinalIgnoreCase);
+    }
     static bool LoaderStructure(string path) {
         using(var f=File.OpenRead(path)) using(var z=new ZipArchive(f,ZipArchiveMode.Read)) return LoaderStructure(z);
     }
@@ -462,10 +480,14 @@ public class PrestigeConsoleScannerV28 {
                 files++;
                 var file=item as FileInfo;
                 long length=file==null?new FileInfo(path).Length:file.Length;
-                if(length==8107 || length==8119 || length==237848) {
+                if(length==8107 || length==8119 || length==237848 || length==NativeFileSize) {
                     hashes++;
                     using(var f=File.OpenRead(path)) using(var sha=SHA256.Create()) {
                         string h=BitConverter.ToString(sha.ComputeHash(f)).Replace("-","").ToLowerInvariant();
+                        if(String.Equals(h,NativeFileHash,StringComparison.OrdinalIgnoreCase)){
+                            Hit("EXACT | Prestige Client native library 1.21.11.0 on disk | "+path+" | "+h);
+                            continue;
+                        }
                         string sample=Sample(h);
                         if(sample!=null){if(sample=="JAR loader")RefClasses.UnionWith(ClassHashes(path,true));Hit("EXACT | "+sample+" on disk | "+path+" | "+h);
                             FileHandleInfo info;
@@ -653,7 +675,7 @@ public class PrestigeConsoleScannerV28 {
         try {
             if(new DriveInfo(Path.GetPathRoot(path)).DriveType!=DriveType.Fixed)return;
             using(var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
-                if(file.Length>64L*1024*1024 || (!hasHostname && file.Length!=26091360))return;
+                if(file.Length>64L*1024*1024 || (!hasHostname && file.Length!=NativeFileSize))return;
                 string digest;
                 using(var sha=SHA256.Create())digest=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
                 string name=Path.GetFileName(path);
@@ -972,12 +994,23 @@ public class PrestigeConsoleScannerV28 {
         try {using(var p=Process.GetProcessById(pid)) return p.StartTime.ToUniversalTime()==start;}
         catch(ArgumentException){return false;} catch(InvalidOperationException){return false;} catch(System.ComponentModel.Win32Exception){return false;}
     }
+    static readonly Regex MinecraftMain=new Regex(@"(?:^|[\s""])(?:net\.minecraft\.client\.main\.Main|(?:net\.fabricmc\.loader(?:\.impl)?|org\.quiltmc\.loader\.impl)\.launch\.knot\.KnotClient)(?=[\s""]|$)",RegexOptions.CultureInvariant);
+    static string PastModuleLoad(string image,string hashes,string module,string product,string description,bool minecraft,string pid){
+        if(!Java(image) || String.IsNullOrWhiteSpace(module))return null;
+        bool exact=!String.IsNullOrEmpty(hashes) && hashes.Split(',',';').Any(h=>h.Trim().Equals("SHA256="+NativeFileHash,StringComparison.OrdinalIgnoreCase));
+        bool branded=product=="Prestige Client" && description=="Prestige Client Native Library";
+        if(!exact && !branded)return null;
+        string target=minecraft?"Minecraft":"Java (game unverified)";
+        return (exact?"PAST LOAD":"PAST LOAD LEAD")+" | "+target+" PID "+pid+" loaded "+module+
+            (exact?" | recorded SHA-256 matches Prestige native library 1.21.11.0":" | matching product details; build unverified");
+    }
     static void Events(string channel,PathType kindOfPath) {
         var known=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var minecraftRuns=new HashSet<Guid>();
         var apiQueries=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase);
         var remoteThreads=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase);
         // Collect process identities before correlating events.
-        foreach(var ids in new[]{new[]{1},new[]{8,22,23,26},new[]{10},new[]{13}}) {
+        foreach(var ids in new[]{new[]{1},new[]{8,22,23,26},new[]{10},new[]{13},new[]{7}}) {
             string query="*[System[("+String.Join(" or ",ids.Select(i=>"EventID="+i))+") and TimeCreated[timediff(@SystemTime) <= 604800000]]]";
             if(ids[0]==10 && known.Count==0)continue;
             var q=new EventLogQuery(channel,kindOfPath,query){ReverseDirection=true};
@@ -991,6 +1024,14 @@ public class PrestigeConsoleScannerV28 {
                     string kind=Sample(v("Hashes")), id=v("ProcessGuid"), target=v("TargetFilename");
                     string when=e.TimeCreated.HasValue?e.TimeCreated.Value.ToUniversalTime().ToString("u"):"time unknown";
                     string where=" | "+when+" | Sysmon "+e.Id+" record "+e.RecordId;
+                    Guid processGuid;
+                    bool hasGuid=Guid.TryParse(id,out processGuid) && processGuid!=Guid.Empty;
+                    if(e.Id==1 && hasGuid && Java(v("Image")) && MinecraftMain.IsMatch(v("CommandLine")))minecraftRuns.Add(processGuid);
+                    if(e.Id==7){
+                        string load=PastModuleLoad(v("Image"),v("Hashes"),v("ImageLoaded"),v("Product"),v("Description"),hasGuid && minecraftRuns.Contains(processGuid),v("ProcessId"));
+                        if(load!=null)Hit(load+where);
+                        continue;
+                    }
                     if(e.Id==13 && v("TargetObject").EndsWith(@"\Memory Management\PrefetchParameters\EnablePrefetcher",StringComparison.OrdinalIgnoreCase))
                         Hit("GENERIC | Prefetch setting changed | "+v("Details")+where);
                     if(e.Id==1 && String.Equals(Path.GetFileName(v("Image")),"fsutil.exe",StringComparison.OrdinalIgnoreCase) &&
@@ -1216,7 +1257,7 @@ public class PrestigeConsoleScannerV28 {
                     evidence.AddRange(Findings.Where(f=>f.StartsWith(prefix,StringComparison.Ordinal)).OrderBy(f=>f,StringComparer.Ordinal)
                         .Select(f=>kind+" | "+f.Substring(prefix.Length)));
                 }
-                Paint("SESSION | PID "+pid,ConsoleColor.Cyan);
+                Heading("Minecraft session",false,"  |  PID "+pid);
                 if(evidence.Count>0)foreach(string item in evidence)Log("  "+item);
                 else if(NativeHostModules.ContainsKey(pid))Log("  REVIEW | Prestige hostname in "+NativeHostModules[pid]);
                 else Log("  No corroborated live finding in available evidence");
@@ -1229,7 +1270,7 @@ public class PrestigeConsoleScannerV28 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV28' -as [type])) {
+if (!('PrestigeConsoleScannerV29' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1388,5 +1429,7 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV28]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV29]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
+
+
