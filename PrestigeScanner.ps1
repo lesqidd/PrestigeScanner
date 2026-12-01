@@ -269,7 +269,7 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV29 {
+public class PrestigeConsoleScannerV30 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
@@ -301,19 +301,12 @@ public class PrestigeConsoleScannerV29 {
     static void Heading(string title,bool major=true,string suffix="") {
         lock(OutputLock) {
             Console.WriteLine();
-            title=title.ToUpperInvariant();
-            string line=title+suffix;
+            string line=title.ToUpperInvariant()+suffix;
             if(Console.IsOutputRedirected){Console.WriteLine(line);return;}
             int width=0;
             try{width=Console.WindowWidth;}catch(IOException){}
-            bool doubleWidth=width>line.Length*2 && SupportsAnsi() && !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WT_SESSION"));
-            if(doubleWidth)Console.Write("\u001b#6");
-            else if(width>line.Length+title.Length)
-                line=String.Join(" ",title.ToCharArray())+suffix;
             Paint(line,major?ConsoleColor.White:ConsoleColor.Cyan,bold:true);
-            if(doubleWidth)Console.Write("\u001b#5");
-            int columns=doubleWidth?line.Length*2:line.Length;
-            Paint(new string(major?'=':'-',Math.Min(columns,Math.Max(0,width-1))),ConsoleColor.DarkCyan);
+            Paint(new string(major?'=':'-',Math.Min(line.Length,Math.Max(0,width-1))),ConsoleColor.DarkCyan);
         }
     }
     static void Log(string s) { lock(OutputLock) LogLine(s); }
@@ -1270,7 +1263,7 @@ public class PrestigeConsoleScannerV29 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV29' -as [type])) {
+if (!('PrestigeConsoleScannerV30' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1429,7 +1422,7 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV29]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV30]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
 
 
