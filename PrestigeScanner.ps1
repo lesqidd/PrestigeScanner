@@ -269,7 +269,7 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV31 {
+public class PrestigeConsoleScannerV32 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
@@ -346,6 +346,32 @@ public class PrestigeConsoleScannerV31 {
         else Paint(line,ConsoleColor.Gray);
     }
     static void Hit(string s) { lock(OutputLock) if (Findings.Add(s)) LogLine(s); }
+
+    static readonly string[] SessionOrder={
+        "NATIVE FILE MATCH","REFERENCE BYTES","EXACT","LINKED","MODULE INDICATOR",
+        "SUSPECTED INJECTION","JVM FRAME","REVIEW","GENERIC"
+    };
+    static readonly Dictionary<int,List<string>> SessionLines=new Dictionary<int,List<string>>();
+    static readonly HashSet<int> PrintedSessions=new HashSet<int>();
+    static int SessionRank(string line) {
+        int split=line.IndexOf(" | ",StringComparison.Ordinal);
+        int index=split<0?-1:Array.IndexOf(SessionOrder,line.Substring(0,split));
+        return index<0?SessionOrder.Length:index;
+    }
+    static void SessionLine(int pid,string line,bool finding=true) {
+        if(!gamePids.Contains(pid)){if(finding)Hit(line);else Log(line);return;}
+        lock(OutputLock){
+            if(finding && !Findings.Add(line))return;
+            List<string> lines;
+            if(!SessionLines.TryGetValue(pid,out lines))SessionLines[pid]=lines=new List<string>();
+            lines.Add(line);
+        }
+    }
+    static void PrintSessionLines(int pid) {
+        List<string> lines;
+        if(!SessionLines.TryGetValue(pid,out lines) || !PrintedSessions.Add(pid))return;
+        foreach(string line in lines.OrderBy(SessionRank))Log(line);
+    }
     static string Sample(string hashes) {
         foreach (string item in hashes.Split(',',';')) {
             string h = item.Trim();
@@ -595,7 +621,7 @@ public class PrestigeConsoleScannerV31 {
         Tuple<long,int> previous;
         int combined=StackFrames.TryGetValue(pid,out previous) && previous.Item1==ticks?previous.Item2|bit:bit;
         StackFrames[pid]=Tuple.Create(ticks,combined);
-        Hit("JVM FRAME | Minecraft PID "+pid+" | JVM thread stack contains net.taskflow."+parts[2]+".TaskScheduler | class name attribution only");
+        SessionLine(pid,"JVM FRAME | Minecraft PID "+pid+" | JVM thread stack contains net.taskflow."+parts[2]+".TaskScheduler | class name attribution only");
     }
     static int NativeTraceLevel(int mask) {
         int legacyPair=3<<Markers.Length;
@@ -651,7 +677,7 @@ public class PrestigeConsoleScannerV31 {
         string module;
         if(!NativeHostModules.TryGetValue(pid,out module))return;
         if((mask&SchedulerBits)!=0)
-            Hit("SUSPECTED INJECTION | Minecraft PID "+pid+" | Prestige hostname in "+module+" and TaskScheduler marker in this process | text correlation; execution unverified");
+            SessionLine(pid,"SUSPECTED INJECTION | Minecraft PID "+pid+" | Prestige hostname in "+module+" and TaskScheduler marker in this process | text correlation; execution unverified");
     }
     static void CheckNativeResource(int pid,IntPtr process,IntPtr image,string name){
         // Resource directory of the 1.21.11.0 x64 reference image.
@@ -660,7 +686,7 @@ public class PrestigeConsoleScannerV31 {
         using(var sha=SHA256.Create()){
             string digest=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
             if(digest=="DBA80F1CDAFC834149EC91E4EDF08A12241E3DBB9EC8920650B7453BD50E9382")
-                Hit("MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" contains matching Prestige 1.21.11.0 resource bytes in memory");
+                SessionLine(pid,"MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" contains matching Prestige 1.21.11.0 resource bytes in memory");
         }
     }
     static void CheckModuleFile(int pid,string path,bool hasHostname) {
@@ -673,13 +699,13 @@ public class PrestigeConsoleScannerV31 {
                 using(var sha=SHA256.Create())digest=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
                 string name=Path.GetFileName(path);
                 if(digest==NativeFileHash)
-                    Hit("NATIVE FILE MATCH | Minecraft PID "+pid+" | "+name+" | backing file matches Prestige Client Native Library 1.21.11.0 (SHA-256 "+digest+")");
+                    SessionLine(pid,"NATIVE FILE MATCH | Minecraft PID "+pid+" | "+name+" | backing file matches Prestige Client Native Library 1.21.11.0 (SHA-256 "+digest+")");
                 else if(hasHostname){
                     var info=FileVersionInfo.GetVersionInfo(path);
                     if(info.ProductName=="Prestige Client" && info.FileDescription=="Prestige Client Native Library")
-                        Hit("MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" | Prestige hostname in memory and Prestige Client Native Library product information on disk | build unverified");
+                        SessionLine(pid,"MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" | Prestige hostname in memory and Prestige Client Native Library product information on disk | build unverified");
                 }
-                if(hasHostname)Log("Module file | PID "+pid+" | "+name+" | SHA-256 on disk "+digest);
+                if(hasHostname)SessionLine(pid,"Module file | PID "+pid+" | "+name+" | SHA-256 on disk "+digest,false);
             }
         } catch(IOException){} catch(UnauthorizedAccessException){} catch(ArgumentException){} catch(System.ComponentModel.Win32Exception){}
     }
@@ -713,7 +739,7 @@ public class PrestigeConsoleScannerV31 {
         byte[] bytes=new byte[length];
         if(!ReadProcessMemory(process,IntPtr.Add(image,(int)rva),bytes,(UIntPtr)length,out count) || count.ToUInt64()!=length)return;
         if(HasVersionString(bytes,"ProductName","Prestige Client") && HasVersionString(bytes,"FileDescription","Prestige Client Native Library"))
-            Hit("MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" contains the Prestige hostname and both native library version strings in mapped memory | build unverified");
+            SessionLine(pid,"MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" contains the Prestige hostname and both native library version strings in mapped memory | build unverified");
     }
     const int ClassOverlap=5878-1;
     static readonly byte[][] ClassHeaders={
@@ -796,7 +822,7 @@ public class PrestigeConsoleScannerV31 {
                     uint perm=r.Protect & 255;
                     if(r.State==0x1000 && r.Type==0x20000 && (r.Protect&256)==0 && perm>=16 &&
                         inspectedAllocations.Add(r.AllocationBase) && PrivateDll(h,r.AllocationBase))
-                        { privateImages.Add(allocation); Hit("GENERIC | Private allocation with executable protection and DLL headers | PID "+pid+" | allocation 0x"+r.AllocationBase.ToInt64().ToString("X")+" | possible manual map; payload identity unknown"); }
+                        { privateImages.Add(allocation); SessionLine(pid,"GENERIC | Private allocation with executable protection and DLL headers | PID "+pid+" | allocation 0x"+r.AllocationBase.ToInt64().ToString("X")+" | possible manual map; payload identity unknown"); }
                     if(r.State==0x1000 && (r.Protect&256)==0 && (perm==2||perm==4||perm==8||perm==32||perm==64||perm==128)) {
                         for(long pos=address;pos<end && clock.Elapsed.TotalSeconds<60;) {
                             int size=(int)Math.Min(buf.Length,end-pos);
@@ -816,7 +842,7 @@ public class PrestigeConsoleScannerV31 {
                                     int next=MatchClassBytes(block,length,classMatches);
                                     for(int i=0;i<ClassSizes.Length;i++)
                                         if(((classMatches^next)&(1<<i))!=0)
-                                            Hit("REFERENCE BYTES | Minecraft PID "+pid+" | TaskScheduler "+ClassVersions[i]+" class SHA-256 matched in memory");
+                                            SessionLine(pid,"REFERENCE BYTES | Minecraft PID "+pid+" | TaskScheduler "+ClassVersions[i]+" class SHA-256 matched in memory");
                                     classMatches=next;
                                 }
                                 int previous=mask;
@@ -824,12 +850,12 @@ public class PrestigeConsoleScannerV31 {
                                 mask|=localMask;
                                 for(int i=0;i<Markers.Length;i++)
                                     if(((mask^previous)&(1<<i))!=0)
-                                        Hit("REVIEW | JVM PID "+pid+" contains loader marker | "+Markers[i]+" | string presence alone does not establish execution");
+                                        SessionLine(pid,"REVIEW | JVM PID "+pid+" contains loader marker | "+Markers[i]+" | string presence alone does not establish execution");
                                 if(gamePids.Contains(pid) && (previous&HostBit)==0 && (mask&HostBit)!=0)
-                                    Hit("REVIEW | Prestige API hostname in Minecraft memory | PID "+pid+" | hostname text alone does not confirm injection");
+                                    SessionLine(pid,"REVIEW | Prestige API hostname in Minecraft memory | PID "+pid+" | hostname text alone does not confirm injection");
                                 int pairMask=3<<Markers.Length;
                                 if((previous&pairMask)!=pairMask && (mask&pairMask)==pairMask)
-                                    Hit("REVIEW | Both reported Prestige Legacy console strings in Java PID "+pid+" | same-process text evidence; build and execution unverified");
+                                    SessionLine(pid,"REVIEW | Both reported Prestige Legacy console strings in Java PID "+pid+" | same-process text evidence; build and execution unverified");
                                 total+=n;
                                 tail=Math.Min(length,overlap);
                                 Buffer.BlockCopy(block,length-tail,block,0,tail);
@@ -857,12 +883,12 @@ public class PrestigeConsoleScannerV31 {
                         int moduleSize;
                         if((localMask&HostBit)!=0 && moduleSizes.TryGetValue(allocation,out moduleSize) && agentChecks.Add(allocation)){
                             string entry=InspectAgentModule(h,allocation,moduleSize);
-                            if(entry!=null) Hit("LINKED | Minecraft PID "+pid+" | "+backing+" contains the Prestige hostname and exports "+entry+" | Java agent entry point present; invocation unverified");
+                            if(entry!=null) SessionLine(pid,"LINKED | Minecraft PID "+pid+" | "+backing+" contains the Prestige hostname and exports "+entry+" | Java agent entry point present; invocation unverified");
                         }
                         int level=NativeTraceLevel(localMask);
                         if(level>reportedNativeLevel){
                             reportedNativeLevel=level;
-                            Hit((level==2?"LINKED":"REVIEW")+" | Minecraft PID "+pid+" | "+
+                            SessionLine(pid,(level==2?"LINKED":"REVIEW")+" | Minecraft PID "+pid+" | "+
                                 (level==2?((localMask&3)!=0?"Prestige loader endpoint":(localMask&(3<<Markers.Length))==(3<<Markers.Length)?"paired Prestige legacy markers":"Prestige hostname and TaskScheduler class marker"):"Prestige hostname")+
                                 " in "+(backing??"private DLL-like memory")+" at 0x"+allocation.ToInt64().ToString("X"));
                         }
@@ -876,7 +902,7 @@ public class PrestigeConsoleScannerV31 {
                         try {
                             string owner=RegionAt(pid,"0x"+thread.StartAddress.ToInt64().ToString("X"));
                             if(owner!=null && seenStarts.Add(owner))
-                                Hit("LINKED | Minecraft PID "+pid+" | live thread start in "+owner+" with a Prestige marker");
+                                SessionLine(pid,"LINKED | Minecraft PID "+pid+" | live thread start in "+owner+" with a Prestige marker");
                         } catch(System.ComponentModel.Win32Exception){} catch(InvalidOperationException){}
                     }
                 } catch(System.ComponentModel.Win32Exception){Log("Coverage incomplete: Minecraft thread check");}
@@ -885,21 +911,22 @@ public class PrestigeConsoleScannerV31 {
                 Tuple<long,int> frames;DateTime sampledStart;
                 if(StackFrames.TryGetValue(pid,out frames) && GameStarts.TryGetValue(pid,out sampledStart) && frames.Item1==sampledStart.Ticks){
                     for(int i=0;i<ClassVersions.Length;i++)if((frames.Item2 & classMatches & (1<<i))!=0)
-                        Hit("LINKED | Minecraft PID "+pid+" | TaskScheduler "+ClassVersions[i]+" stack frame and exact reference class bytes in this JVM | executing class origin unverified");
+                        SessionLine(pid,"LINKED | Minecraft PID "+pid+" | TaskScheduler "+ClassVersions[i]+" stack frame and exact reference class bytes in this JVM | executing class origin unverified");
                 }
+                long classStart; DateTime memoryStart;
+                if(LoadedSchedulerPids.TryGetValue(pid,out classStart) && GameStarts.TryGetValue(pid,out memoryStart) && memoryStart.Ticks==classStart && (mask&HostBit)!=0)
+                    SessionLine(pid,"LINKED | Minecraft PID "+pid+" | JVM reports TaskScheduler loaded and the Prestige API hostname was found in this process | injection unconfirmed");
+                PrintSessionLines(pid);
                 if(gamePids.Contains(pid)){
                     string nativeHost;
                     Log("Session evidence | PID "+pid+" | hostname in native module: "+
                         (NativeHostModules.TryGetValue(pid,out nativeHost)?nativeHost:"not observed")+
                         " | TaskScheduler text: "+((mask&SchedulerBits)!=0?"found":"not observed"));
                 }
-                long classStart; DateTime memoryStart;
-                if(LoadedSchedulerPids.TryGetValue(pid,out classStart) && GameStarts.TryGetValue(pid,out memoryStart) && memoryStart.Ticks==classStart && (mask&HostBit)!=0)
-                    Hit("LINKED | Minecraft PID "+pid+" | JVM reports TaskScheduler loaded and the Prestige API hostname was found in this process | injection unconfirmed");
                 int markerCount=Markers.Where((m,i)=>(mask&(1<<i))!=0).Count();
                 bool consolePair=(mask&(3<<Markers.Length))==(3<<Markers.Length);
                 Log(target+" | PID "+pid+" | loader markers: "+markerCount+" | API hostname in memory: "+((mask&HostBit)!=0)+" | Prestige console pair: "+consolePair+" | "+(total/1048576)+" MiB read; partial/unreadable chunks "+failures+"; time limit reached: "+(clock.Elapsed.TotalSeconds>=60));
-            } finally { CloseHandle(h); }
+            } finally { CloseHandle(h); PrintSessionLines(pid); }
         }
     }
     [DllImport("ntdll.dll")] static extern int RtlDecompressBufferEx(ushort format,byte[] dst,int capacity,byte[] src,int size,out int written,byte[] workspace);
@@ -1207,7 +1234,7 @@ public class PrestigeConsoleScannerV31 {
         else if(label!=null) Log(Environment.NewLine+"--- "+label+" ---");
         try {action();} catch(Exception e){Log("Coverage incomplete: "+(label??"File scan")+" - "+e.Message);}
     }
-    public static int Scan(string[] args,int[] minecraftIds,string[] extra) { StackFrames.Clear(); LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
+    public static int Scan(string[] args,int[] minecraftIds,string[] extra) { StackFrames.Clear(); LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); SessionLines.Clear(); PrintedSessions.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
         try {
             string mode=args.Length>0?args[0]:Console.ReadLine();
             if(mode!="1" && mode!="2" && mode!="3"){Console.WriteLine("Choose 1, 2 or 3.");return 2;}
@@ -1222,13 +1249,19 @@ public class PrestigeConsoleScannerV31 {
                     int classPid; long startTicks;
                     if(identity.Length==2 && int.TryParse(identity[0],out classPid) && long.TryParse(identity[1],out startTicks) && gamePids.Contains(classPid)){
                         LoadedSchedulerPids[classPid]=startTicks;
-                        Hit(loaded+classPid);
+                        SessionLine(classPid,loaded+classPid);
                         continue;
                     }
+                }
+                var sessionOption=Regex.Match(line,@"^(?:EXACT|GENERIC) \| Minecraft PID (\d+) ");
+                int optionPid;
+                if(sessionOption.Success && int.TryParse(sessionOption.Groups[1].Value,out optionPid)){
+                    SessionLine(optionPid,line);continue;
                 }
                 if(line.StartsWith("EXACT |")||line.StartsWith("GENERIC |")||line.StartsWith("REVIEW |"))Hit(line);else Log(line);
             }
             if(mode!="2") Run("Live Java memory",Memory,true);
+            foreach(int pendingPid in SessionLines.Keys)PrintSessionLines(pendingPid);
             if(mode!="1") {
                 string user=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 string[] roots=args.Length>1?args.Skip(1).ToArray():new[]{Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),Path.Combine(user,"Downloads"),Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Path.GetTempPath(),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),".minecraft")};
@@ -1243,15 +1276,14 @@ public class PrestigeConsoleScannerV31 {
             }
             Heading("Scan results");
             foreach(int pid in minecraftIds.Distinct().Where(id=>mode!="2")){
-                string tag=" | Minecraft PID "+pid+" | ";
-                var evidence=new List<string>();
-                foreach(string kind in new[]{"NATIVE FILE MATCH","MODULE INDICATOR","LINKED","REFERENCE BYTES","JVM FRAME","SUSPECTED INJECTION"}){
-                    string prefix=kind+tag;
-                    evidence.AddRange(Findings.Where(f=>f.StartsWith(prefix,StringComparison.Ordinal)).OrderBy(f=>f,StringComparer.Ordinal)
-                        .Select(f=>kind+" | "+f.Substring(prefix.Length)));
-                }
+                List<string> lines;
+                if(!SessionLines.TryGetValue(pid,out lines))lines=new List<string>();
+                string linked="LINKED | Minecraft PID "+pid+" | ";
+                var evidence=lines.Where(Findings.Contains)
+                    .Union(Findings.Where(f=>f.StartsWith(linked,StringComparison.Ordinal)).OrderBy(f=>f,StringComparer.Ordinal))
+                    .OrderBy(SessionRank).ToList();
                 Heading("Minecraft session",false,"  |  PID "+pid);
-                if(evidence.Count>0)foreach(string item in evidence)Log("  "+item);
+                if(evidence.Count>0)foreach(string item in evidence)Log(item);
                 else if(NativeHostModules.ContainsKey(pid))Log("  REVIEW | Prestige hostname in "+NativeHostModules[pid]);
                 else Log("  No corroborated live finding in available evidence");
             }
@@ -1263,7 +1295,7 @@ public class PrestigeConsoleScannerV31 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV31' -as [type])) {
+if (!('PrestigeConsoleScannerV32' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1422,7 +1454,7 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV31]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV32]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
 
 
