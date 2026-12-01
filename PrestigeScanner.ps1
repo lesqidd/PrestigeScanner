@@ -79,6 +79,19 @@ public static class KoiIntro {
         uint v=unchecked((uint)(x*73856093 ^ y*19349663 ^ seed*83492791));
         v^=v>>16;v*=0x7feb352d;v^=v>>15;return (v&65535)/65535.0;
     }
+    static readonly byte[] Pose=LoadPose();
+    static byte[] LoadPose(){
+        byte[] pose=new byte[2*72*72];
+        using(var data=new System.IO.MemoryStream(Convert.FromBase64String("H4sIAAAAAAAC/+2Zy3brIAxFowmSGET//7dXD+NHGsDFTLouZ6Vx2oTtIwlhh75eS0tLS0tLf1UAwJNIDDMoxoEpHNeUuGBKbByawcn28zywe466ieQ7IEuiqgWCCKzFUYigoHGgGxhgw0sWU+4ZMszrRfX30Tnc53zvM/1rJOYO51X8fJ+lnLM+DIPtuMxQJYHmJWcrA3qeO81Ys1OKmYOWexyog9wQl+deSzc5UQbmblhbhiozMMbHXO0uMfWCbcO3A9xYPaA612E/wo2u//EhgEt2wg50S/9xvqBYrflsB5ihvwztIDjMHC8A4nM31lfYdP6Vr3a6nJhwF30gjZM7S+eWjSOzfiGBM9Li1ZNBZwEuS/6P6E5zp9FC1xR5W/7klAoA37jYnUYddfpoiFsXXwb+pnNDwO+uZvmKGbgj+gSN3kZ8ZPfJzUhUCvj5PU0p/IybtaWlpaWlpaWlpaXWltwsEE/a+YQJu3GEiBP29UjQt6MyP9tqBAllwUe3+IhShI84IjNAcOYIPeAoyPe38iNDZH7iG6KCkJ6kuXzdlHGQpgd3joFSGraD2zdf4+AghzyuHFsNbmeAQ16uiEtBMsYhG0MbKIedEU7yMUg7SLOjHPw1B20MoTa8grwt9NVg4cHjEoluVcroRIy4FIBuZ7i9DGMgCtrY5NFHsWPLYhtDjXcU4yCi1I2KaqdJYccyTe6LevOkegpwitqxuLA3395U7VKvuhnpz5yUao4wioVxpPZ/9VKNU0olUXisrQfM5JT3VxAVjJpJDTtu1QnBwa9mvBXsk1BNjlZAHKPSp5ToNG0ivyJbftqXCbsUvDeUDyJXYRycbnOiWTI7ZZjg5bJXynWnnT07IrijDorcMrNnQznXaE5mBtYbiDUiioSjlGPakN7n2GHdXy/9V/oHgzaxmoAoAAA=")))
+        using(var gzip=new System.IO.Compression.GZipStream(data,System.IO.Compression.CompressionMode.Decompress)){
+            for(int i=0;i<pose.Length;){
+                int n=gzip.Read(pose,i,pose.Length-i);
+                if(n==0)throw new System.IO.EndOfStreamException();
+                i+=n;
+            }
+        }
+        return pose;
+    }
     sealed class Pond {
         readonly int w,h;
         readonly double scale,cos,sin,spread,fade,light;
@@ -129,48 +142,20 @@ public static class KoiIntro {
                 }
             }
             if(grow<=0)return;
-            // Trace the spine tail-first, layering the head over its fins.
-            for(int k=88;k>=0;k--){
-                double u=k/88.0, a=-1.73+2.72*u+.26*u*u*(Travel(time)-Travel(time-.38));
-                double radius=.32+.50*Math.Sin(u*Math.PI*.72)+.067*u*u*Math.Sin(7*u-time*4.5);
-                double cx=radius*Math.Cos(a),cy=radius*Math.Sin(a);
-                cx=hx+(cx-hx)*grow;cy=hy+(cy-hy)*grow;
-                double tx=-Math.Sin(a),ty=Math.Cos(a),nx=ty,ny=-tx;
-                double nose=Math.Min(1,u/.17);
-                double body=.275*Math.Pow(1-u,.78)*Math.Sqrt(1-(1-nose)*(1-nose));
-                if(u>.76)body+=(.13+.023*Math.Sin(6*time-2*u))*Math.Pow((u-.76)/.24,1.55);
-                body*=grow;
-                for(int j=-32;j<=32;j++){
-                    double v=j/32.0, off=v*body;
-                    if(u>.84 && Math.Abs(v)<(u-.84)*2.6)continue;
-                    double shade=Math.Abs(v), fleck=Math.Sin(25*u+2.1*v)+.74*Math.Cos(8*v-8*u);
-                    int color=blue?(shade>.80?1:9):(shade>.86?8:(shade>.56?7:15));
-                    if(u<.38 && (u-.16)*(u-.16)*100+v*v*2.45<1)color=blue?15:9;
-                    else if(u>.24 && u<.78 && fleck>1.28)color=blue?1:7;
-                    if(u>.77 && Math.Abs(Math.Sin(19*v+3*u))>.88)color=blue?9:8;
-                    if(!blue && u>.83 && fleck>.05)color=6;
-                    if(u>.28 && u<.73 && shade<.76){
-                        double band=v*4.5, across=band-Math.Floor(band)-.5;
-                        double arc=u*16+.5*((int)Math.Floor(band)&1)-1.7*across*across;
-                        if(arc-Math.Floor(arc)<.16)color=blue?10:15;
-                    }
-                    if(u>.19 && u<.26 && Math.Abs(u-.20-.052*v*v)<.009 && shade>.35)
-                        color=blue?1:8;
-                    if(u<.10 && shade>.59 && shade<.84)color=shade>.73?15:0;
-                    double px=cx+nx*off-hx,py=cy+ny*off-hy;
-                    if(grow>.7 || px*px+py*py>.0125)
-                        Dot(cx+nx*off,cy+ny*off,color,fish,13);
-                }
-                if(k>22 && k<36)for(int side=-1;side<=1;side+=2){
-                    double wing=Math.Sin((k-22)*Math.PI/14);
-                    for(int j=0;j<18;j++){
-                        double v=j/17.0, beat=Math.Sin(time*5.2+fish*.65);
-                        double off=side*(body*.93+(.13+.026*beat)*wing*v*grow);
-                        double sweep=(.12-.04*beat)*v*grow;
-                        int ray=(k-22)%4==1 && v>.22 ? (blue?9:14) : (blue?1:6);
-                        Dot(cx+nx*off+tx*sweep,cy+ny*off+ty*sweep,ray,fish,7);
-                    }
-                }
+            double ca=Math.Cos(headAngle),sa=Math.Sin(headAngle);
+            double origin=fish==0?.436:.539;
+            for(int iy=0;iy<112;iy++)for(int ix=0;ix<112;ix++){
+                int u=ix*72/112,v=iy*72/112;
+                int ink=Pose[(fish*72+v)*72+u];
+                if(ink==0)continue;
+                double x=(ix-55.5)/51.33,y=(iy-55.5)/51.33;
+                double lag=Ease((origin-x)/1.28);
+                double flex=.115*lag*lag*Math.Sin(5.6*time-3.5*lag+fish*.48);
+                y+=flex;
+                x+=.046*lag*Math.Cos(time*5.6-3.5*lag);
+                double dx=(x-origin)*grow,dy=y*grow;
+                if(grow<.70 && dx*dx+dy*dy<.0125)continue;
+                Dot(hx+ca*dx-sa*dy,hy+sa*dx+ca*dy,ink,fish,13);
             }
         }
         public void Ripple(double time){
@@ -284,10 +269,12 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV27 {
+public class PrestigeConsoleScannerV28 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
+    const int NativeImageSize=46555136;
+    const string NativeFileHash="3BDACDCB462BD9F763D9CF20C28563FEA08C1BD8D06E893A8DC9FC72E7D459C2";
     const string Host = "api.prestigeclient.vip";
     static readonly Encoding Bytes = Encoding.GetEncoding(28591);
     static readonly HashSet<string> Findings = new HashSet<string>();
@@ -331,6 +318,8 @@ public class PrestigeConsoleScannerV27 {
             string detail=line.Substring(split);
             switch(kind){
                 case "REFERENCE BYTES": Paint("[REFERENCE CLASS BYTES]",ConsoleColor.Red,detail,true);return;
+                case "NATIVE FILE MATCH": Paint("[PRESTIGE NATIVE MODULE]",ConsoleColor.Red,detail,true);return;
+                case "MODULE INDICATOR": Paint("[MODULE INDICATOR]",ConsoleColor.Yellow,detail,true,true);return;
                 case "JVM FRAME": Paint("[JVM STACK]",ConsoleColor.Yellow,detail,true,true);return;
                 case "EXACT": Paint("[DIRECT PRESTIGE MATCH]",ConsoleColor.Red,detail,true);return;
                 case "FILE INDICATOR": Paint("[FILE INDICATOR]",ConsoleColor.Yellow,detail,true,true);return;
@@ -649,16 +638,67 @@ public class PrestigeConsoleScannerV27 {
         if((mask&SchedulerBits)!=0)
             Hit("SUSPECTED INJECTION | Minecraft PID "+pid+" | Prestige hostname in "+module+" and TaskScheduler marker in this process | text correlation; execution unverified");
     }
-    static void PrintModuleHash(int pid,string path) {
+    static void CheckNativeResource(int pid,IntPtr process,IntPtr image,string name){
+        // Resource directory of the 1.21.11.0 x64 reference image.
+        byte[] bytes=new byte[1224];UIntPtr count;
+        if(!ReadProcessMemory(process,IntPtr.Add(image,0xee0000),bytes,(UIntPtr)bytes.Length,out count) || count.ToUInt64()!=(ulong)bytes.Length)return;
+        using(var sha=SHA256.Create()){
+            string digest=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
+            if(digest=="DBA80F1CDAFC834149EC91E4EDF08A12241E3DBB9EC8920650B7453BD50E9382")
+                Hit("MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" contains matching Prestige 1.21.11.0 resource bytes in memory");
+        }
+    }
+    static void CheckModuleFile(int pid,string path,bool hasHostname) {
         if(String.IsNullOrEmpty(path) || path.Length<3 || path[1]!=':' || path[2]!='\\')return;
         try {
             if(new DriveInfo(Path.GetPathRoot(path)).DriveType!=DriveType.Fixed)return;
             using(var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
-                if(file.Length>64L*1024*1024)return;
-                using(var sha=SHA256.Create())
-                    Log("Module file | PID "+pid+" | "+Path.GetFileName(path)+" | SHA-256 on disk "+BitConverter.ToString(sha.ComputeHash(file)).Replace("-",""));
+                if(file.Length>64L*1024*1024 || (!hasHostname && file.Length!=26091360))return;
+                string digest;
+                using(var sha=SHA256.Create())digest=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
+                string name=Path.GetFileName(path);
+                if(digest==NativeFileHash)
+                    Hit("NATIVE FILE MATCH | Minecraft PID "+pid+" | "+name+" | backing file matches Prestige Client Native Library 1.21.11.0 (SHA-256 "+digest+")");
+                else if(hasHostname){
+                    var info=FileVersionInfo.GetVersionInfo(path);
+                    if(info.ProductName=="Prestige Client" && info.FileDescription=="Prestige Client Native Library")
+                        Hit("MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" | Prestige hostname in memory and Prestige Client Native Library product information on disk | build unverified");
+                }
+                if(hasHostname)Log("Module file | PID "+pid+" | "+name+" | SHA-256 on disk "+digest);
             }
-        } catch(IOException){} catch(UnauthorizedAccessException){} catch(ArgumentException){}
+        } catch(IOException){} catch(UnauthorizedAccessException){} catch(ArgumentException){} catch(System.ComponentModel.Win32Exception){}
+    }
+    static bool HasVersionString(byte[] resource,string key,string value){
+        byte[] label=Encoding.Unicode.GetBytes(key+"\0"),text=Encoding.Unicode.GetBytes(value+"\0");
+        for(int p=0;p+6+label.Length+text.Length<=resource.Length;p+=4){
+            int length=BitConverter.ToUInt16(resource,p);
+            if(length<6+label.Length+text.Length || p+length>resource.Length ||
+               BitConverter.ToUInt16(resource,p+2)!=value.Length+1 || BitConverter.ToUInt16(resource,p+4)!=1)continue;
+            int pos=(p+6+label.Length+3)&~3;
+            if(pos+text.Length<=p+length && label.SequenceEqual(new ArraySegment<byte>(resource,p+6,label.Length)) &&
+               text.SequenceEqual(new ArraySegment<byte>(resource,pos,text.Length)))return true;
+        }
+        return false;
+    }
+    static void CheckBrandedImage(int pid,IntPtr process,IntPtr image,string name){
+        byte[] header=new byte[4096];UIntPtr count;
+        if(!ReadProcessMemory(process,image,header,(UIntPtr)header.Length,out count) || count.ToUInt64()!=4096 ||
+           BitConverter.ToUInt16(header,0)!=0x5a4d)return;
+        int pe=BitConverter.ToInt32(header,60);
+        if(pe<64 || pe>header.Length-176 || BitConverter.ToInt32(header,pe)!=0x4550 ||
+           (BitConverter.ToUInt16(header,pe+22)&0x2000)==0)return;
+        int optional=pe+24,magic=BitConverter.ToUInt16(header,optional);
+        int directories=magic==0x20b?112:magic==0x10b?96:0;
+        if(directories==0 || BitConverter.ToUInt16(header,pe+20)<directories+24 ||
+           BitConverter.ToUInt32(header,optional+directories-4)<3)return;
+        int resource=optional+directories+16;
+        uint rva=BitConverter.ToUInt32(header,resource),length=BitConverter.ToUInt32(header,resource+4);
+        if(rva==0 || rva>int.MaxValue || length<64 || length>1024*1024 ||
+           (ulong)rva+length>BitConverter.ToUInt32(header,optional+56))return;
+        byte[] bytes=new byte[length];
+        if(!ReadProcessMemory(process,IntPtr.Add(image,(int)rva),bytes,(UIntPtr)length,out count) || count.ToUInt64()!=length)return;
+        if(HasVersionString(bytes,"ProductName","Prestige Client") && HasVersionString(bytes,"FileDescription","Prestige Client Native Library"))
+            Hit("MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" contains the Prestige hostname and both native library version strings in mapped memory | build unverified");
     }
     const int ClassOverlap=5878-1;
     static readonly byte[][] ClassHeaders={
@@ -707,7 +747,18 @@ public class PrestigeConsoleScannerV27 {
             var modulePaths=new Dictionary<IntPtr,string>();
             var agentChecks=new HashSet<IntPtr>();
             var moduleNames=new Dictionary<IntPtr,string>();var privateImages=new HashSet<IntPtr>();
-            if(gamePids.Contains(pid)) try { foreach(ProcessModule module in p.Modules) using(module) {moduleNames[module.BaseAddress]=module.ModuleName;moduleSizes[module.BaseAddress]=module.ModuleMemorySize;modulePaths[module.BaseAddress]=module.FileName;} }
+            if(gamePids.Contains(pid)) try {
+                foreach(ProcessModule module in p.Modules) using(module) {
+                    IntPtr image=module.BaseAddress;
+                    moduleNames[image]=module.ModuleName;
+                    moduleSizes[image]=module.ModuleMemorySize;
+                    if(moduleSizes[image]==NativeImageSize)CheckNativeResource(pid,h,image,moduleNames[image]);
+                    try{
+                        modulePaths[image]=module.FileName;
+                        if(moduleSizes[image]==NativeImageSize)CheckModuleFile(pid,modulePaths[image],false);
+                    } catch(System.ComponentModel.Win32Exception){}
+                }
+            }
             catch(System.ComponentModel.Win32Exception){Log("Coverage incomplete: native module enumeration PID "+pid);}
             catch(InvalidOperationException){Log("Coverage incomplete: process exited during module enumeration");}
             long address=0,total=0; IntPtr allocation=IntPtr.Zero;int localMask=0; int failures=0;
@@ -780,8 +831,9 @@ public class PrestigeConsoleScannerV27 {
                        (moduleCandidate || r.Type==0x1000000)){
                         hostnameImageChecked=true;
                         if(moduleCandidate || PrivateDll(h,allocation)){
+                            CheckBrandedImage(pid,h,allocation,backing??"DLL image at 0x"+allocation.ToInt64().ToString("X"));
                             string modulePath;
-                            if(listed && modulePaths.TryGetValue(allocation,out modulePath)) PrintModuleHash(pid,modulePath);
+                            if(listed && modulePaths.TryGetValue(allocation,out modulePath)) CheckModuleFile(pid,modulePath,true);
                             if(!NativeHostModules.ContainsKey(pid))
                                 NativeHostModules[pid]=backing??"DLL image at 0x"+allocation.ToInt64().ToString("X");
                         }
@@ -1159,7 +1211,7 @@ public class PrestigeConsoleScannerV27 {
             foreach(int pid in minecraftIds.Distinct().Where(id=>mode!="2")){
                 string tag=" | Minecraft PID "+pid+" | ";
                 var evidence=new List<string>();
-                foreach(string kind in new[]{"LINKED","REFERENCE BYTES","JVM FRAME","SUSPECTED INJECTION"}){
+                foreach(string kind in new[]{"NATIVE FILE MATCH","MODULE INDICATOR","LINKED","REFERENCE BYTES","JVM FRAME","SUSPECTED INJECTION"}){
                     string prefix=kind+tag;
                     evidence.AddRange(Findings.Where(f=>f.StartsWith(prefix,StringComparison.Ordinal)).OrderBy(f=>f,StringComparer.Ordinal)
                         .Select(f=>kind+" | "+f.Substring(prefix.Length)));
@@ -1177,7 +1229,7 @@ public class PrestigeConsoleScannerV27 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV27' -as [type])) {
+if (!('PrestigeConsoleScannerV28' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1336,5 +1388,5 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV27]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV28]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
