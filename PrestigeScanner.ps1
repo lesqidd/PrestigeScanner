@@ -269,7 +269,7 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV36 {
+public class PrestigeConsoleScannerV37 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
@@ -420,46 +420,46 @@ public class PrestigeConsoleScannerV36 {
         }
         return found;
     }
-    static string JarFileIndicator(string path) {
+    sealed class JarBuffers {
+        public readonly byte[] Block=new byte[65536+Overlap],Chunk=new byte[65536];
+    }
+    static string JarFileIndicator(ZipArchive z,JarBuffers buffers) {
         // Limit decompressed class data to bound memory use.
-        using(var f=File.OpenRead(path)) using(var z=new ZipArchive(f,ZipArchiveMode.Read)) {
-            if(LoaderStructure(z)) return "Known loader manifest and class structure";
-            int budget=4*1024*1024; int traits=0;
-            bool blob=z.Entries.Any(e=>e.Length>=256 && Regex.IsMatch(e.FullName,@"\.(enc|bin|dat)$",RegexOptions.IgnoreCase));
-            byte[] block=new byte[65536+Overlap], chunk=new byte[65536];
-            foreach(var entry in z.Entries) {
-                if(!entry.FullName.EndsWith(".class",StringComparison.OrdinalIgnoreCase) || entry.Length<4) continue;
-                int carry=0,mask=0;
-                using(var stream=entry.Open()) {
-                    while(budget>0) {
-                        int n=stream.Read(chunk,0,Math.Min(chunk.Length,budget));
-                        if(n==0)break;
-                        Buffer.BlockCopy(chunk,0,block,carry,n); int length=carry+n;
-                        mask=MatchBlock(block,length,mask);budget-=n;
-                        traits=MatchApis(block,length,traits);
-                        if((mask&3)!=0) return "Prestige loader endpoint in "+entry.FullName;
-                        int pair=3<<Markers.Length;
-                        if((mask&pair)==pair) return "Paired Prestige console strings in "+entry.FullName;
-                        carry=Math.Min(length,Overlap);Buffer.BlockCopy(block,length-carry,block,0,carry);
-                    }
+        if(LoaderStructure(z)) return "Known loader manifest and class structure";
+        int budget=4*1024*1024; int traits=0;
+        byte[] block=buffers.Block,chunk=buffers.Chunk;
+        foreach(var entry in z.Entries) {
+            if(!entry.FullName.EndsWith(".class",StringComparison.OrdinalIgnoreCase) || entry.Length<4) continue;
+            int carry=0,mask=0;
+            using(var stream=entry.Open()) {
+                while(budget>0) {
+                    int n=stream.Read(chunk,0,Math.Min(chunk.Length,budget));
+                    if(n==0)break;
+                    Buffer.BlockCopy(chunk,0,block,carry,n); int length=carry+n;
+                    mask=MatchBlock(block,length,mask);budget-=n;
+                    traits=MatchApis(block,length,traits);
+                    if((mask&3)!=0) return "Prestige loader endpoint in "+entry.FullName;
+                    int pair=3<<Markers.Length;
+                    if((mask&pair)==pair) return "Paired Prestige console strings in "+entry.FullName;
+                    carry=Math.Min(length,Overlap);Buffer.BlockCopy(block,length-carry,block,0,carry);
                 }
-                if(budget==0)break;
             }
-            if((traits&31)==31) return "GENERIC: class-definition, encryption, network and reflection API references"+((traits&32)!=0?"; native loading API":"")+(blob?"; binary resource present":"");
+            if(budget==0)break;
+        }
+        if((traits&31)==31){
+            bool blob=z.Entries.Any(e=>e.Length>=256 && Regex.IsMatch(e.FullName,@"\.(enc|bin|dat)$",RegexOptions.IgnoreCase));
+            return "GENERIC: class-definition, encryption, network and reflection API references"+((traits&32)!=0?"; native loading API":"")+(blob?"; binary resource present":"");
         }
         return null;
     }
     // Seed class hashes only from a JAR matching the reference SHA-256.
-    static readonly HashSet<string> RefClasses=new HashSet<string>();
-    static readonly HashSet<long> ReferenceLengths=new HashSet<long>();
-    static HashSet<string> ClassHashes(string path,bool reference=false) {
+    static HashSet<string> ClassHashes(ZipArchive z,HashSet<long> referenceLengths,bool reference=false) {
         var hashes=new HashSet<string>(); long remaining=4*1024*1024;
-        using(var f=File.OpenRead(path)) using(var z=new ZipArchive(f,ZipArchiveMode.Read))
         using(var sha=SHA256.Create()) foreach(var e in z.Entries) {
             if(!e.FullName.EndsWith(".class",StringComparison.OrdinalIgnoreCase)||e.Length<64 || e.Length>remaining)continue;
             remaining-=e.Length;
-            if(reference)ReferenceLengths.Add(e.Length);
-            else if(!ReferenceLengths.Contains(e.Length))continue;
+            if(reference)referenceLengths.Add(e.Length);
+            else if(!referenceLengths.Contains(e.Length))continue;
             using(var st=e.Open())hashes.Add(BitConverter.ToString(sha.ComputeHash(st)));
             if(remaining<=0)break;
         }
@@ -476,7 +476,10 @@ public class PrestigeConsoleScannerV36 {
 
     static void Disk(string[] roots) {
         int files=0, hashes=0, errors=0, links=0;
-        ReferenceLengths.Clear(); RefClasses.Clear(); var jarCandidates=new List<string>();
+        var referenceLengths=new HashSet<long>();
+        var refClasses=new HashSet<string>();
+        var jarCandidates=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var jars=new List<string>();
         var pending=new Stack<FileSystemInfo>();
         foreach(string root in roots.Where(p=>!String.IsNullOrWhiteSpace(p))){
             try {pending.Push(new DirectoryInfo(root));}
@@ -508,7 +511,12 @@ public class PrestigeConsoleScannerV36 {
                             continue;
                         }
                         string sample=Sample(h);
-                        if(sample!=null){if(sample=="JAR loader")RefClasses.UnionWith(ClassHashes(path,true));Hit("EXACT | "+sample+" on disk | "+path+" | "+h);
+                        if(sample!=null){
+                            if(sample=="JAR loader"){
+                                f.Position=0;
+                                using(var z=new ZipArchive(f,ZipArchiveMode.Read,true))refClasses.UnionWith(ClassHashes(z,referenceLengths,true));
+                            }
+                            Hit("EXACT | "+sample+" on disk | "+path+" | "+h);
                             FileHandleInfo info;
                             if(GetFileInformationByHandle(f.SafeFileHandle,out info) && info.Links>1)
                                 Hit("REVIEW | Known loader has "+info.Links+" hard links | "+path);
@@ -517,18 +525,40 @@ public class PrestigeConsoleScannerV36 {
                 }
                 if(path.EndsWith(".jar",StringComparison.OrdinalIgnoreCase) && length<=4*1024*1024 && length>0) {
                     if(length<=128*1024 && jarCandidates.Count<2048)jarCandidates.Add(path);
-                    try { string reason=JarFileIndicator(path); if(reason!=null)Hit((reason.StartsWith("GENERIC:")?"GENERIC | ":"FILE INDICATOR | ")+reason+" | "+path); }
-                    catch(InvalidDataException){errors++;}
+                    jars.Add(path);
                 }
             } catch(UnauthorizedAccessException){errors++;} catch(IOException){errors++;} catch(ArgumentException){errors++;}
         }
-        if(RefClasses.Count>=2) foreach(var path in jarCandidates) {
-            try {int shared=ClassHashes(path).Count(RefClasses.Contains);
-                if(shared>=2)Hit("FILE INDICATOR | "+shared+" identical class files shared with verified JAR loader | "+path);
-            }catch(InvalidDataException){errors++;}catch(IOException){errors++;}catch(UnauthorizedAccessException){errors++;}catch(ArgumentException){errors++;}
-        }
-        Log("Reference class fingerprints available: "+RefClasses.Count+"; small repack candidates retained: "+jarCandidates.Count+" (limit 2048)");
+        var options=new System.Threading.Tasks.ParallelOptions{MaxDegreeOfParallelism=Math.Min(2,Environment.ProcessorCount)};
+        System.Threading.Tasks.Parallel.ForEach(jars,options,()=>new JarBuffers(),(path,loop,buffers)=>{
+            bool compare=refClasses.Count>=2 && jarCandidates.Contains(path);
+            int pendingChecks=compare?2:1;
+            try{
+                using(var f=File.OpenRead(path))using(var z=new ZipArchive(f,ZipArchiveMode.Read)){
+                    try{
+                        string reason=JarFileIndicator(z,buffers);
+                        if(reason!=null)Hit((reason.StartsWith("GENERIC:")?"GENERIC | ":"FILE INDICATOR | ")+reason+" | "+path);
+                    }catch(Exception e){
+                        if(!ArchiveReadError(e))throw;
+                        System.Threading.Interlocked.Increment(ref errors);
+                    }
+                    pendingChecks--;
+                    if(compare){
+                        int shared=ClassHashes(z,referenceLengths).Count(refClasses.Contains);
+                        if(shared>=2)Hit("FILE INDICATOR | "+shared+" identical class files shared with verified JAR loader | "+path);
+                    }
+                }
+            }catch(Exception e){
+                if(!ArchiveReadError(e))throw;
+                System.Threading.Interlocked.Add(ref errors,pendingChecks);
+            }
+            return buffers;
+        },buffers=>{});
+        Log("Reference class fingerprints available: "+refClasses.Count+"; small repack candidates retained: "+jarCandidates.Count+" (limit 2048)");
         Log("Disk coverage: "+files+" files inspected; "+hashes+" size candidates hashed; "+errors+" unavailable; "+links+" links skipped; scan limit reached: "+(pending.Count>0));
+    }
+    static bool ArchiveReadError(Exception e){
+        return e is InvalidDataException || e is IOException || e is UnauthorizedAccessException || e is ArgumentException;
     }
     [StructLayout(LayoutKind.Sequential)] struct Region {
         public IntPtr Base, AllocationBase; public uint AllocationProtect; public UIntPtr Size; public uint State,Protect,Type;
@@ -1356,7 +1386,7 @@ public class PrestigeConsoleScannerV36 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV36' -as [type])) {
+if (!('PrestigeConsoleScannerV37' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1515,5 +1545,5 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV36]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV37]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
