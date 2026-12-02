@@ -269,7 +269,7 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV37 {
+public class PrestigeConsoleScannerV38 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
@@ -1076,6 +1076,42 @@ public class PrestigeConsoleScannerV37 {
             return "Prestige native library";
         return Sample(hashes);
     }
+    static bool AuditedDeleteAccess(int pid,ISet<string> paths,Func<string,string> field){
+        string actor=field("ProcessId"), mask=field("AccessMask");
+        uint process,rights;
+        return field("ObjectType")=="File" && Java(field("ProcessName")) &&
+            actor.StartsWith("0x",StringComparison.OrdinalIgnoreCase) && mask.StartsWith("0x",StringComparison.OrdinalIgnoreCase) &&
+            UInt32.TryParse(actor.Substring(2),System.Globalization.NumberStyles.HexNumber,null,out process) && process==pid &&
+            UInt32.TryParse(mask.Substring(2),System.Globalization.NumberStyles.HexNumber,null,out rights) && (rights&0x10000)!=0 &&
+            paths.Contains(field("ObjectName"));
+    }
+    static void AuditCleanup(int pid,DateTime start,DateTime end,IEnumerable<string> paths,string reason){
+        var candidates=new HashSet<string>(paths,StringComparer.OrdinalIgnoreCase);
+        Log("Sysmon deletion records unavailable | "+reason);
+        if(candidates.Count==0){Log("No identified module path to correlate with Security auditing.");return;}
+        string filter="*[System[Provider[@Name='Microsoft-Windows-Security-Auditing'] and EventID=4663 and TimeCreated[@SystemTime >= '"+start.ToString("o")+"']] and EventData[Data[@Name='ProcessId']='0x"+pid.ToString("x")+"' or Data[@Name='ProcessId']='0x"+pid.ToString("X")+"']]";
+        int records=0,matches=0;
+        try{
+            WithEventFallback("Security",delegate(string src,PathType type){
+                using(var reader=new EventLogReader(new EventLogQuery(src,type,filter){ReverseDirection=true})){
+                    EventRecord e;
+                    while(records<5000 && (e=reader.ReadEvent())!=null)using(e){
+                        records++;
+                        if(!e.TimeCreated.HasValue)continue;
+                        DateTime time=e.TimeCreated.Value.ToUniversalTime();
+                        if(time<start || time>end)continue;
+                        var fields=XDocument.Parse(e.ToXml()).Descendants().Where(x=>x.Name.LocalName=="Data" && x.Attribute("Name")!=null)
+                            .ToDictionary(x=>(string)x.Attribute("Name"),x=>x.Value,StringComparer.OrdinalIgnoreCase);
+                        Func<string,string> field=k=>fields.ContainsKey(k)?fields[k]:"";
+                        if(!AuditedDeleteAccess(pid,candidates,field))continue;
+                        Hit("REVIEW | Minecraft PID "+pid+" used delete access on a module path with Prestige markers | "+field("ObjectName")+" | "+time.ToString("u")+" | Security 4663 record "+e.RecordId+" | deletion unconfirmed");
+                        matches++;
+                    }
+                }
+            });
+            Log("Security audit fallback | "+records+" file-access records checked, "+matches+" matching delete-access records"+(records==5000?" (record limit reached)":""));
+        }catch(Exception e){if(!EventSourceError(e))throw;Log("Unavailable: Security file-access audit | "+e.Message);}
+    }
     static void SessionCleanup(int pid,IEnumerable<string> paths){
         Heading("Possible cleanup",false,"  |  PID "+pid);
         int traces=0;
@@ -1087,7 +1123,7 @@ public class PrestigeConsoleScannerV37 {
         if(!GameStarts.TryGetValue(pid,out start) || !SameLiveProcess(pid,start)){
             Log("Unavailable: session identity could not be verified for deletion history");return;
         }
-        string filter="*[System[(EventID=23 or EventID=26) and TimeCreated[@SystemTime >= '"+start.ToString("o",System.Globalization.CultureInfo.InvariantCulture)+"']] and EventData[Data[@Name='ProcessId']='"+pid+"']]";
+        string filter="*[System[Provider[@Name='Microsoft-Windows-Sysmon'] and (EventID=23 or EventID=26) and TimeCreated[@SystemTime >= '"+start.ToString("o",System.Globalization.CultureInfo.InvariantCulture)+"']] and EventData[Data[@Name='ProcessId']='"+pid+"']]";
         try{
             WithEventFallback("Microsoft-Windows-Sysmon/Operational",delegate(string source,PathType type){
                 var query=new EventLogQuery(source,type,filter){ReverseDirection=true};
@@ -1112,10 +1148,7 @@ public class PrestigeConsoleScannerV37 {
                 if(count==5000)Log("Coverage incomplete: session deletion record limit reached");
             });
             if(traces==0)Log("No cleanup indicators found in the evidence checked.");
-        }catch(IOException){Log("Unavailable: Sysmon deletion history for this session");}
-        catch(EventLogException){Log("Unavailable: Sysmon deletion history for this session");}
-        catch(UnauthorizedAccessException){Log("Unavailable: access denied to session deletion history");}
-        catch(System.Security.SecurityException){Log("Unavailable: access denied to session deletion history");}
+        }catch(Exception e){if(!EventSourceError(e))throw;AuditCleanup(pid,start,end,paths,e.Message);}
     }
     static readonly Regex MinecraftMain=new Regex(@"(?:^|[\s""])(?:net\.minecraft\.client\.main\.Main|(?:net\.fabricmc\.loader(?:\.impl)?|org\.quiltmc\.loader\.impl)\.launch\.knot\.KnotClient)(?=[\s""]|$)",RegexOptions.CultureInvariant);
     static string PastModuleLoad(string image,string hashes,string module,string product,string description,bool minecraft,string pid){
@@ -1134,7 +1167,7 @@ public class PrestigeConsoleScannerV37 {
         var remoteThreads=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase);
         // Collect process identities before correlating events.
         foreach(var ids in new[]{new[]{1},new[]{8,22,23,26},new[]{10},new[]{13},new[]{7}}) {
-            string query="*[System[("+String.Join(" or ",ids.Select(i=>"EventID="+i))+") and TimeCreated[timediff(@SystemTime) <= 604800000]]]";
+            string query="*[System[Provider[@Name='Microsoft-Windows-Sysmon'] and ("+String.Join(" or ",ids.Select(i=>"EventID="+i))+") and TimeCreated[timediff(@SystemTime) <= 604800000]]]";
             if(ids[0]==10 && known.Count==0)continue;
             var q=new EventLogQuery(channel,kindOfPath,query){ReverseDirection=true};
             int records=0;
@@ -1268,8 +1301,7 @@ public class PrestigeConsoleScannerV37 {
             foreach(string name in key.GetValueNames()) if(name.Length==1) CheckCommand(key.GetValue(name) as string,"Current user Win+R history, entry "+name+" (undated)");
         }
     }
-    static void ReadAmcacheHive(string path) {
-        using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
+    static void ReadAmcacheHive(Stream f,string source) {
             if(f.ReadByte()!=114 || f.ReadByte()!=101 || f.ReadByte()!=103 || f.ReadByte()!=102)throw new InvalidDataException("Invalid hive header");
             const string name="taskflow-2.5.15.jar";
             byte[] data=new byte[65536+256];int carry=0,n;
@@ -1278,18 +1310,47 @@ public class PrestigeConsoleScannerV37 {
                 for(int offset=0;offset<=1;offset++){
                     string view=Encoding.Unicode.GetString(data,offset,(length-offset)&~1);
                     if(view.IndexOf(name,StringComparison.OrdinalIgnoreCase)>=0)
-                        Hit("REVIEW | Amcache hive filename string | "+name+" | inventory lead only");
+                        Hit("REVIEW | "+source+" filename string | "+name+" | inventory lead only");
                 }
                 carry=Math.Min(256,length);Buffer.BlockCopy(data,length-carry,data,0,carry);
             }
+    }
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string file,uint access,uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
+    public static bool ReadAmcacheSnapshot(string device,string timestamp){
+        if(device==null || !Regex.IsMatch(device,@"^\\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy[0-9]+\z",RegexOptions.IgnoreCase))return false;
+        string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string path=device+windows.Substring(Path.GetPathRoot(windows).Length-1)+@"\appcompat\Programs\Amcache.hve";
+        using(var handle=CreateFileW(path,0x80000000,7,IntPtr.Zero,3,0,IntPtr.Zero)){
+            if(handle.IsInvalid)return false;
+            using(var stream=new FileStream(handle,FileAccess.Read)){
+                string label="Amcache snapshot from "+timestamp;
+                ReadAmcacheHive(stream,label);
+                Log(label+" | historical filename check completed");return true;
+            }
         }
     }
-    static void Amcache() {
+    static void ReadLiveAmcache(string hive,Action snapshotFallback){
+        try{
+            using(var f=new FileStream(hive,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))ReadAmcacheHive(f,"Amcache hive");
+            return;
+        }catch(IOException e){
+            if(snapshotFallback==null)throw;
+            int code=e.HResult&0xffff;
+            Log(code==32 || code==33?"Amcache hive locked | checking existing snapshots":"Live Amcache hive unreadable | checking existing snapshots");
+        }catch(UnauthorizedAccessException){if(snapshotFallback==null)throw;}
+        catch(System.Security.SecurityException){if(snapshotFallback==null)throw;}
+        snapshotFallback();
+    }
+    static void Amcache(Action snapshotFallback) {
         RegistryKey inventory=null;
         try {inventory=Registry.LocalMachine.OpenSubKey(@"Amcache\Root\InventoryApplicationFile");}
         catch(UnauthorizedAccessException){} catch(System.Security.SecurityException){}
         using(var root=inventory) {
-            if(root==null){ReadAmcacheHive(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"appcompat","Programs","Amcache.hve"));return;}
+            if(root==null){
+                string hive=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"appcompat","Programs","Amcache.hve");
+                ReadLiveAmcache(hive,snapshotFallback);return;
+            }
             foreach(var name in root.GetSubKeyNames().Take(20000)) using(var item=root.OpenSubKey(name)) {
                 string path=item==null?null:item.GetValue("LowerCaseLongPath") as string;
                 if(path!=null && String.Equals(Path.GetFileName(path),"taskflow-2.5.15.jar",StringComparison.OrdinalIgnoreCase))
@@ -1297,7 +1358,31 @@ public class PrestigeConsoleScannerV37 {
             }
         }
     }
-    static void ShellLog(string channel,int eventId,PathType kindOfPath) {
+    static string AuditedLoader(string image,string command,Dictionary<string,string> cache){
+        string path=image;
+        if(Java(image)){
+            var jar=Regex.Match(command,@"(?:^|\s)-jar\s+(?:""([^""]+)""|([^\s""]+))",RegexOptions.CultureInvariant);
+            if(!jar.Success)return null;
+            path=jar.Groups[1].Success?jar.Groups[1].Value:jar.Groups[2].Value;
+        }
+        if(!Regex.IsMatch(path,@"^[a-zA-Z]:\\") || path.Substring(2).Contains(":"))return null;
+        string result;
+        if(cache.TryGetValue(path,out result))return result;
+        result=null;
+        try{
+            var file=new FileInfo(path);
+            if(new DriveInfo(Path.GetPathRoot(path)).DriveType==DriveType.Fixed && file.Exists &&
+               (file.Length==8107 || file.Length==8119 || file.Length==237848) && !HasLinkedComponent(file.FullName)){
+                using(var stream=file.OpenRead())using(var sha=SHA256.Create()){
+                    string sample=Sample(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-",""));
+                    if(sample!=null)result=sample+" | "+path;
+                }
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(ArgumentException){}catch(NotSupportedException){}
+        cache[path]=result;return result;
+    }
+    static void ShellLog(string channel,int eventId,PathType kindOfPath,bool checkLoaders) {
+        var loaderPaths=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         string query="*[System[EventID="+eventId+" and TimeCreated[timediff(@SystemTime) <= 604800000]]]";
         var q=new EventLogQuery(channel,kindOfPath,query){ReverseDirection=true};
         int count=0;
@@ -1307,12 +1392,20 @@ public class PrestigeConsoleScannerV37 {
                 count++;
                 var fields=XDocument.Parse(e.ToXml()).Descendants().Where(x=>x.Name.LocalName=="Data");
                 Func<string,string> field=k=>(string)fields.FirstOrDefault(x=>(string)x.Attribute("Name")==k)??"";
-                if(eventId==4688 && !IsShell(field("NewProcessName"))) continue;
+                if(eventId==4688){
+                    string image=field("NewProcessName");
+                    if(checkLoaders){
+                        string loader=AuditedLoader(image,field("CommandLine"),loaderPaths);
+                        if(loader!=null)Hit("REVIEW | Security 4688 launch path currently matches "+loader+" | record "+e.RecordId+" | file identity at launch unverified");
+                    }
+                    if(!IsShell(image))continue;
+                }
                 CheckCommand(field(eventId==4688?"CommandLine":"ScriptBlockText"),channel+" event "+eventId+" record "+e.RecordId+" | "+(e.TimeCreated.HasValue?e.TimeCreated.Value.ToUniversalTime().ToString("u"):"time unknown"));
             }
         }
         Log("Records examined: "+count+" (7 days; limit 50000; split script blocks assessed individually)");
     }
+    static bool EventSourceError(Exception e){return e is IOException || e is EventLogException || e is UnauthorizedAccessException || e is System.Security.SecurityException;}
     static void WithEventFallback(string channel,Action<string,PathType> scan) {
         string reason;
         try {scan(channel,PathType.LogName);return;}
@@ -1322,22 +1415,40 @@ public class PrestigeConsoleScannerV37 {
         catch(System.Security.SecurityException){reason="Windows denied access to the live channel";}
         string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","winevt","Logs");
         string stem=channel.Replace("/","%4");
-        var paths=new List<string>{Path.Combine(dir,stem+".evtx")};
-        paths.AddRange(Directory.EnumerateFiles(dir,"Archive-"+stem+"-*.evtx").OrderByDescending(File.GetLastWriteTimeUtc).Take(4));
-        bool readable=false;
-        foreach(var path in paths) {
-            if(!File.Exists(path))continue;
-            try {scan(path,PathType.FilePath);readable=true;}
-            catch(EventLogException){} catch(UnauthorizedAccessException){} catch(System.Security.SecurityException){}
+        var bases=new List<string>{Path.Combine(dir,stem+".evtx")};
+        try{
+            using(var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\"+channel)){
+                string configured=key==null?null:key.GetValue("File") as string;
+                if(!String.IsNullOrWhiteSpace(configured)){
+                    string expanded=Environment.ExpandEnvironmentVariables(configured);
+                    if(Regex.IsMatch(expanded,@"^[a-z]:\\",RegexOptions.IgnoreCase) && expanded.EndsWith(".evtx",StringComparison.OrdinalIgnoreCase))
+                        bases.Add(expanded);
+                }
+            }
+        }catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}
+        var paths=new List<string>();
+        bool denied=false;
+        foreach(string file in bases.Distinct(StringComparer.OrdinalIgnoreCase)){
+            paths.Add(file);
+            try{paths.AddRange(Directory.EnumerateFiles(Path.GetDirectoryName(file),"Archive-"+Path.GetFileNameWithoutExtension(file)+"-*.evtx").OrderByDescending(File.GetLastWriteTimeUtc).Take(4));}
+            catch(DirectoryNotFoundException){}catch(UnauthorizedAccessException){denied=true;}catch(System.Security.SecurityException){denied=true;}
         }
-        if(!readable)throw new IOException(reason+". No readable saved log was found.");
+        bool readable=false;string lastError=null;
+        foreach(var path in paths.Distinct(StringComparer.OrdinalIgnoreCase)){
+            try{scan(path,PathType.FilePath);readable=true;}
+            catch(FileNotFoundException){}catch(DirectoryNotFoundException){}catch(EventLogNotFoundException){}
+            catch(EventLogException e){lastError=e.Message;}catch(IOException e){lastError=e.Message;}
+            catch(UnauthorizedAccessException){denied=true;}catch(System.Security.SecurityException){denied=true;}
+        }
+        if(!readable)throw new IOException(reason+(denied?"; saved log access denied":lastError!=null?"; saved log: "+lastError:"; no saved log found"));
     }
     static void Run(string label, Action action, bool major=false) {
         if(major) Heading(label);
         else if(label!=null) Log(Environment.NewLine+"--- "+label+" ---");
         try {action();} catch(Exception e){Log("Coverage incomplete: "+(label??"File scan")+" - "+e.Message);}
     }
-    public static int Scan(string[] args,int[] minecraftIds,string[] extra) { CleanupEventsSeen.Clear(); StackFrames.Clear(); LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); SessionLines.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
+    public static int Scan(string[] args,int[] minecraftIds,string[] extra){return ScanWithSnapshots(args,minecraftIds,extra,null);}
+    public static int ScanWithSnapshots(string[] args,int[] minecraftIds,string[] extra,Action snapshotFallback) { CleanupEventsSeen.Clear(); StackFrames.Clear(); LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); SessionLines.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
         try {
             string mode=args.Length>0?args[0]:Console.ReadLine();
             if(mode!="1" && mode!="2" && mode!="3"){Console.WriteLine("Choose 1, 2 or 3.");return 2;}
@@ -1371,10 +1482,19 @@ public class PrestigeConsoleScannerV37 {
                 Heading("Files and history");
                 var disk=System.Threading.Tasks.Task.Factory.StartNew(delegate {Run(null,delegate {Disk(roots);});}, System.Threading.CancellationToken.None,System.Threading.Tasks.TaskCreationOptions.None,System.Threading.Tasks.TaskScheduler.Default);
                 try {
-                    Run("Amcache",Amcache); Run("Prefetch",Prefetch); Run("Sysmon",delegate {WithEventFallback("Microsoft-Windows-Sysmon/Operational",Events);});
+                    Run("Amcache",delegate{Amcache(snapshotFallback);}); Run("Prefetch",Prefetch);
+                    bool auditLoaders=false;
+                    Run("Sysmon",delegate {
+                        try{WithEventFallback("Microsoft-Windows-Sysmon/Operational",Events);}
+                        catch(Exception e){
+                            if(!EventSourceError(e))throw;
+                            auditLoaders=true;
+                            Log("Sysmon | "+e.Message+" | checking available Security 4688 launch records below");
+                        }
+                    });
                     Run("PowerShell and Win+R history",History);
                     foreach(string channel in new[]{"Microsoft-Windows-PowerShell/Operational","PowerShellCore/Operational","Security"})
-                        Run(channel=="PowerShellCore/Operational"?"PowerShell 7 log":channel=="Security"?"Security log":"Windows PowerShell log",delegate {WithEventFallback(channel,delegate(string src,PathType type){ShellLog(src,channel=="Security"?4688:4104,type);});});
+                        Run(channel=="PowerShellCore/Operational"?"PowerShell 7 log":channel=="Security"?"Security log":"Windows PowerShell log",delegate {WithEventFallback(channel,delegate(string src,PathType type){ShellLog(src,channel=="Security"?4688:4104,type,auditLoaders);});});
                 } finally {disk.Wait();}
             }
             Heading("Scan results");
@@ -1386,7 +1506,7 @@ public class PrestigeConsoleScannerV37 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV37' -as [type])) {
+if (!('PrestigeConsoleScannerV38' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1545,5 +1665,22 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV37]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$snapshotFallback = [Action]{
+    $drive = [IO.Path]::GetPathRoot($env:SystemRoot).TrimEnd('\')
+    try {
+        $volume = Get-CimInstance Win32_Volume -Filter "DriveLetter='$drive'" -Property DeviceID -OperationTimeoutSec 5 -ErrorAction Stop
+        if (!$volume.DeviceID) { throw 'Windows volume could not be identified.' }
+        $copies = @(Get-CimInstance Win32_ShadowCopy -Property VolumeName,DeviceObject,InstallDate -OperationTimeoutSec 5 -ErrorAction Stop |
+            Where-Object { $_.VolumeName -eq $volume.DeviceID } | Sort-Object InstallDate -Descending)
+    } catch { throw 'Existing Windows volume snapshots could not be queried.' }
+    foreach ($copy in $copies) {
+        $stamp = if ($copy.InstallDate) { $copy.InstallDate.ToUniversalTime().ToString('u') } else { 'unknown date' }
+        try { if ([PrestigeConsoleScannerV38]::ReadAmcacheSnapshot($copy.DeviceObject,$stamp)) { return } }
+        catch [System.IO.IOException] { continue }
+        catch [System.IO.InvalidDataException] { continue }
+        catch [UnauthorizedAccessException] { continue }
+    }
+    throw 'No readable Amcache snapshot on the Windows volume.'
+}
+$status = [PrestigeConsoleScannerV38]::ScanWithSnapshots([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray(), $snapshotFallback)
 if ($status -ne 0) { throw "Scanner exited with code $status." }
