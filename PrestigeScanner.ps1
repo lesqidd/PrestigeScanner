@@ -269,7 +269,7 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV34 {
+public class PrestigeConsoleScannerV35 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
@@ -1007,7 +1007,7 @@ public class PrestigeConsoleScannerV34 {
                 }
             } catch(IOException){skipped++;} catch(UnauthorizedAccessException){skipped++;}
         }
-        Log("Prefetch | "+read+" records parsed, "+references+" JAR references, "+checkedPaths.Count+" unique paths checked"+(unresolved>0?", "+unresolved+" unresolved":"")+(skipped>0?", "+skipped+" skipped/errors":""));
+        Log("Prefetch records parsed: "+read+"; JAR references: "+references+"; unique resolved paths attempted: "+checkedPaths.Count+"; unresolved references: "+unresolved+"; skips/errors: "+skipped);
     }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern uint QueryDosDevice(string device,StringBuilder target,int size);
     static bool SameLiveProcess(int pid,DateTime start) {
@@ -1149,36 +1149,21 @@ public class PrestigeConsoleScannerV34 {
         string verdict=ClassifyCommand(data,0);
         if(verdict!=null) Hit(verdict+" | "+source);
     }
-    static void CheckHistorySource(string label,List<string> unavailable,Action check) {
-        try{check();}
-        catch(Exception e){
-            string reason=e.Message;
-            int code=e.HResult & 0xffff;
-            if(e is FileNotFoundException || e is DirectoryNotFoundException)reason="not found";
-            else if(e is UnauthorizedAccessException || e is System.Security.SecurityException)reason="access denied";
-            else if(e is IOException && (code==32 || code==33))reason="locked";
-            unavailable.Add(label+" ("+reason+")");
-        }
-    }
-    static void History(List<string> unavailable) {
+    static void History() {
         string baseDir=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         foreach(string edition in new[]{"Windows\\PowerShell","PowerShell"}) {
-            string label=edition=="PowerShell"?"PowerShell 7 history":"Windows PowerShell history";
             string path=Path.Combine(baseDir,"Microsoft",edition,"PSReadLine","ConsoleHost_history.txt");
-            CheckHistorySource(label,unavailable,delegate {
+            Run(edition+" console history",delegate {
+                if(!File.Exists(path)){Log("No readable default history file.");return;}
                 int line=0;
-                foreach(string s in File.ReadLines(path)){line++;CheckCommand(s,label+" line "+line+" (undated)");}
-                Log(label+" | "+line+" lines checked");
+                foreach(string s in File.ReadLines(path)){line++;CheckCommand(s,edition+" console history line "+line+" (undated)");}
+                Log("History lines examined: "+line);
             });
         }
-        CheckHistorySource("Win+R history",unavailable,delegate {
-            using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU")) {
-                if(key==null)throw new FileNotFoundException();
-                int count=0;
-                foreach(string name in key.GetValueNames()) if(name.Length==1){count++;CheckCommand(key.GetValue(name) as string,"Current user Win+R history, entry "+name+" (undated)");}
-                Log("Win+R history | "+count+" entries checked");
-            }
-        });
+        using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU")) {
+            if(key==null){Log("Run history unavailable for current user.");return;}
+            foreach(string name in key.GetValueNames()) if(name.Length==1) CheckCommand(key.GetValue(name) as string,"Current user Win+R history, entry "+name+" (undated)");
+        }
     }
     static void ReadAmcacheHive(string path) {
         using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
@@ -1201,19 +1186,15 @@ public class PrestigeConsoleScannerV34 {
         try {inventory=Registry.LocalMachine.OpenSubKey(@"Amcache\Root\InventoryApplicationFile");}
         catch(UnauthorizedAccessException){} catch(System.Security.SecurityException){}
         using(var root=inventory) {
-            if(root==null){ReadAmcacheHive(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"appcompat","Programs","Amcache.hve"));Log("Amcache | hive checked for known filename");return;}
-            int checkedEntries=0;
+            if(root==null){ReadAmcacheHive(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"appcompat","Programs","Amcache.hve"));return;}
             foreach(var name in root.GetSubKeyNames().Take(20000)) using(var item=root.OpenSubKey(name)) {
-                if(item==null)continue;
-                checkedEntries++;
-                string path=item.GetValue("LowerCaseLongPath") as string;
+                string path=item==null?null:item.GetValue("LowerCaseLongPath") as string;
                 if(path!=null && String.Equals(Path.GetFileName(path),"taskflow-2.5.15.jar",StringComparison.OrdinalIgnoreCase))
                     Hit("REVIEW | Mounted Amcache inventory filename | "+path);
             }
-            Log("Amcache | "+checkedEntries+" inventory entries checked (limit 20000)");
         }
     }
-    static void ShellLog(string channel,int eventId,PathType kindOfPath,string label) {
+    static void ShellLog(string channel,int eventId,PathType kindOfPath) {
         string query="*[System[EventID="+eventId+" and TimeCreated[timediff(@SystemTime) <= 604800000]]]";
         var q=new EventLogQuery(channel,kindOfPath,query){ReverseDirection=true};
         int count=0;
@@ -1227,29 +1208,26 @@ public class PrestigeConsoleScannerV34 {
                 CheckCommand(field(eventId==4688?"CommandLine":"ScriptBlockText"),channel+" event "+eventId+" record "+e.RecordId+" | "+(e.TimeCreated.HasValue?e.TimeCreated.Value.ToUniversalTime().ToString("u"):"time unknown"));
             }
         }
-        Log(label+" | "+count+" records checked (7 days"+(count==50000?", limit reached":"")+")");
+        Log("Records examined: "+count+" (7 days; limit 50000; split script blocks assessed individually)");
     }
     static void WithEventFallback(string channel,Action<string,PathType> scan) {
         string reason;
         try {scan(channel,PathType.LogName);return;}
-        catch(EventLogNotFoundException){reason="channel missing";}
+        catch(EventLogNotFoundException){reason="Windows could not find the live channel";}
         catch(EventLogException e){reason=e.Message;}
         catch(UnauthorizedAccessException){reason="Windows denied access to the live channel";}
         catch(System.Security.SecurityException){reason="Windows denied access to the live channel";}
         string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","winevt","Logs");
         string stem=channel.Replace("/","%4");
         var paths=new List<string>{Path.Combine(dir,stem+".evtx")};
-        try{paths.AddRange(Directory.EnumerateFiles(dir,"Archive-"+stem+"-*.evtx").OrderByDescending(File.GetLastWriteTimeUtc).Take(4));}
-        catch(UnauthorizedAccessException){reason+="; archive folder access denied";}
-        catch(System.Security.SecurityException){reason+="; archive folder access denied";}
-        catch(DirectoryNotFoundException){}
+        paths.AddRange(Directory.EnumerateFiles(dir,"Archive-"+stem+"-*.evtx").OrderByDescending(File.GetLastWriteTimeUtc).Take(4));
         bool readable=false;
         foreach(var path in paths) {
             if(!File.Exists(path))continue;
             try {scan(path,PathType.FilePath);readable=true;}
             catch(EventLogException){} catch(UnauthorizedAccessException){} catch(System.Security.SecurityException){}
         }
-        if(!readable)throw new IOException(reason+", no readable saved log");
+        if(!readable)throw new IOException(reason+". No readable saved log was found.");
     }
     static void Run(string label, Action action, bool major=false) {
         if(major) Heading(label);
@@ -1290,16 +1268,10 @@ public class PrestigeConsoleScannerV34 {
                 Heading("Files and history");
                 var disk=System.Threading.Tasks.Task.Factory.StartNew(delegate {Run(null,delegate {Disk(roots);});}, System.Threading.CancellationToken.None,System.Threading.Tasks.TaskCreationOptions.None,System.Threading.Tasks.TaskScheduler.Default);
                 try {
-                    var unavailable=new List<string>();
-                    CheckHistorySource("Amcache",unavailable,Amcache);
-                    CheckHistorySource("Prefetch",unavailable,Prefetch);
-                    CheckHistorySource("Sysmon",unavailable,delegate {WithEventFallback("Microsoft-Windows-Sysmon/Operational",Events);});
-                    History(unavailable);
-                    foreach(string channel in new[]{"Microsoft-Windows-PowerShell/Operational","PowerShellCore/Operational","Security"}){
-                        string label=channel=="PowerShellCore/Operational"?"PowerShell 7 log":channel=="Security"?"Security log":"Windows PowerShell log";
-                        CheckHistorySource(label,unavailable,delegate {WithEventFallback(channel,delegate(string src,PathType type){ShellLog(src,channel=="Security"?4688:4104,type,label);});});
-                    }
-                    if(unavailable.Count>0)Log("Unavailable: "+String.Join(", ",unavailable));
+                    Run("Amcache",Amcache); Run("Prefetch",Prefetch); Run("Sysmon",delegate {WithEventFallback("Microsoft-Windows-Sysmon/Operational",Events);});
+                    Run("PowerShell and Win+R history",History);
+                    foreach(string channel in new[]{"Microsoft-Windows-PowerShell/Operational","PowerShellCore/Operational","Security"})
+                        Run(channel=="PowerShellCore/Operational"?"PowerShell 7 log":channel=="Security"?"Security log":"Windows PowerShell log",delegate {WithEventFallback(channel,delegate(string src,PathType type){ShellLog(src,channel=="Security"?4688:4104,type);});});
                 } finally {disk.Wait();}
             }
             Heading("Scan results");
@@ -1311,7 +1283,7 @@ public class PrestigeConsoleScannerV34 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV34' -as [type])) {
+if (!('PrestigeConsoleScannerV35' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1470,5 +1442,5 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV34]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV35]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
