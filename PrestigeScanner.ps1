@@ -269,7 +269,7 @@ using System.Xml.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-public class PrestigeConsoleScannerV35 {
+public class PrestigeConsoleScannerV36 {
     const string Jar = "c2a6f8fb26c88eb9fc823fc9dd8373f268cdacdc59b2b636ace353a9b0dc59f1";
     const string Jar225 = "0eff19985a1e650c6f00dc5b198c028d4d2db004582171525eb4eb8162d3a1e1";
     const string Exe = "d7508c0022d959e4566d2cc1742cc0b7752b6fd1e692ecab7cef7ac6b9d8eec3";
@@ -679,15 +679,18 @@ public class PrestigeConsoleScannerV35 {
         if((mask&SchedulerBits)!=0)
             SessionLine(pid,"SUSPECTED INJECTION | Minecraft PID "+pid+" | Prestige hostname in "+module+" and TaskScheduler marker in this process | text correlation; execution unverified");
     }
-    static void CheckNativeResource(int pid,IntPtr process,IntPtr image,string name){
+    static bool CheckNativeResource(int pid,IntPtr process,IntPtr image,string name){
         // Resource directory of the 1.21.11.0 x64 reference image.
         byte[] bytes=new byte[1224];UIntPtr count;
-        if(!ReadProcessMemory(process,IntPtr.Add(image,0xee0000),bytes,(UIntPtr)bytes.Length,out count) || count.ToUInt64()!=(ulong)bytes.Length)return;
+        if(!ReadProcessMemory(process,IntPtr.Add(image,0xee0000),bytes,(UIntPtr)bytes.Length,out count) || count.ToUInt64()!=(ulong)bytes.Length)return false;
         using(var sha=SHA256.Create()){
             string digest=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
-            if(digest=="DBA80F1CDAFC834149EC91E4EDF08A12241E3DBB9EC8920650B7453BD50E9382")
+            if(digest=="DBA80F1CDAFC834149EC91E4EDF08A12241E3DBB9EC8920650B7453BD50E9382"){
                 SessionLine(pid,"MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" contains matching Prestige 1.21.11.0 resource bytes in memory");
+                return true;
+            }
         }
+        return false;
     }
     static void CheckModuleFile(int pid,string path,bool hasHostname) {
         if(String.IsNullOrEmpty(path) || path.Length<3 || path[1]!=':' || path[2]!='\\')return;
@@ -721,25 +724,28 @@ public class PrestigeConsoleScannerV35 {
         }
         return false;
     }
-    static void CheckBrandedImage(int pid,IntPtr process,IntPtr image,string name){
+    static bool CheckBrandedImage(int pid,IntPtr process,IntPtr image,string name){
         byte[] header=new byte[4096];UIntPtr count;
         if(!ReadProcessMemory(process,image,header,(UIntPtr)header.Length,out count) || count.ToUInt64()!=4096 ||
-           BitConverter.ToUInt16(header,0)!=0x5a4d)return;
+           BitConverter.ToUInt16(header,0)!=0x5a4d)return false;
         int pe=BitConverter.ToInt32(header,60);
         if(pe<64 || pe>header.Length-176 || BitConverter.ToInt32(header,pe)!=0x4550 ||
-           (BitConverter.ToUInt16(header,pe+22)&0x2000)==0)return;
+           (BitConverter.ToUInt16(header,pe+22)&0x2000)==0)return false;
         int optional=pe+24,magic=BitConverter.ToUInt16(header,optional);
         int directories=magic==0x20b?112:magic==0x10b?96:0;
         if(directories==0 || BitConverter.ToUInt16(header,pe+20)<directories+24 ||
-           BitConverter.ToUInt32(header,optional+directories-4)<3)return;
+           BitConverter.ToUInt32(header,optional+directories-4)<3)return false;
         int resource=optional+directories+16;
         uint rva=BitConverter.ToUInt32(header,resource),length=BitConverter.ToUInt32(header,resource+4);
         if(rva==0 || rva>int.MaxValue || length<64 || length>1024*1024 ||
-           (ulong)rva+length>BitConverter.ToUInt32(header,optional+56))return;
+           (ulong)rva+length>BitConverter.ToUInt32(header,optional+56))return false;
         byte[] bytes=new byte[length];
-        if(!ReadProcessMemory(process,IntPtr.Add(image,(int)rva),bytes,(UIntPtr)length,out count) || count.ToUInt64()!=length)return;
-        if(HasVersionString(bytes,"ProductName","Prestige Client") && HasVersionString(bytes,"FileDescription","Prestige Client Native Library"))
+        if(!ReadProcessMemory(process,IntPtr.Add(image,(int)rva),bytes,(UIntPtr)length,out count) || count.ToUInt64()!=length)return false;
+        if(HasVersionString(bytes,"ProductName","Prestige Client") && HasVersionString(bytes,"FileDescription","Prestige Client Native Library")){
             SessionLine(pid,"MODULE INDICATOR | Minecraft PID "+pid+" | "+name+" contains the Prestige hostname and both native library version strings in mapped memory | build unverified");
+            return true;
+        }
+        return false;
     }
     const int ClassOverlap=5878-1;
     static readonly byte[][] ClassHeaders={
@@ -782,8 +788,9 @@ public class PrestigeConsoleScannerV35 {
             try { var start=p.StartTime.ToUniversalTime(); if(gamePids.Contains(pid)) GameStarts[pid]=start; Log("Java PID "+pid+" | start UTC "+start.ToString("u")+" | uptime "+(DateTime.UtcNow-start).ToString(@"d\.hh\:mm\:ss")); }
             catch(System.ComponentModel.Win32Exception){Log("Start time unavailable for PID "+pid);}
             catch(InvalidOperationException){Log("PID "+pid+" exited.");continue;}
+            var cleanupPaths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             IntPtr h=OpenProcess(0x410,false,pid);
-            if(h==IntPtr.Zero){Log("Unavailable: JVM PID "+pid+" could not be opened.");continue;}
+            if(h==IntPtr.Zero){Log("Unavailable: JVM PID "+pid+" could not be opened.");if(gamePids.Contains(pid))SessionCleanup(pid,cleanupPaths);continue;}
             var moduleSizes=new Dictionary<IntPtr,int>();
             var modulePaths=new Dictionary<IntPtr,string>();
             var agentChecks=new HashSet<IntPtr>();
@@ -793,9 +800,10 @@ public class PrestigeConsoleScannerV35 {
                     IntPtr image=module.BaseAddress;
                     moduleNames[image]=module.ModuleName;
                     moduleSizes[image]=module.ModuleMemorySize;
-                    if(moduleSizes[image]==NativeImageSize)CheckNativeResource(pid,h,image,moduleNames[image]);
+                    bool resourceMatch=moduleSizes[image]==NativeImageSize && CheckNativeResource(pid,h,image,moduleNames[image]);
                     try{
                         modulePaths[image]=module.FileName;
+                        if(resourceMatch)cleanupPaths.Add(modulePaths[image]);
                         if(moduleSizes[image]==NativeImageSize)CheckModuleFile(pid,modulePaths[image],false);
                     } catch(System.ComponentModel.Win32Exception){}
                 }
@@ -872,9 +880,12 @@ public class PrestigeConsoleScannerV35 {
                        (moduleCandidate || r.Type==0x1000000)){
                         hostnameImageChecked=true;
                         if(moduleCandidate || PrivateDll(h,allocation)){
-                            CheckBrandedImage(pid,h,allocation,backing??"DLL image at 0x"+allocation.ToInt64().ToString("X"));
+                            bool branded=CheckBrandedImage(pid,h,allocation,backing??"DLL image at 0x"+allocation.ToInt64().ToString("X"));
                             string modulePath;
-                            if(listed && modulePaths.TryGetValue(allocation,out modulePath)) CheckModuleFile(pid,modulePath,true);
+                            if(listed && modulePaths.TryGetValue(allocation,out modulePath)){
+                                if(branded)cleanupPaths.Add(modulePath);
+                                CheckModuleFile(pid,modulePath,true);
+                            }
                             if(!NativeHostModules.ContainsKey(pid))
                                 NativeHostModules[pid]=backing??"DLL image at 0x"+allocation.ToInt64().ToString("X");
                         }
@@ -927,6 +938,7 @@ public class PrestigeConsoleScannerV35 {
                 bool consolePair=(mask&(3<<Markers.Length))==(3<<Markers.Length);
                 Log(target+" | PID "+pid+" | loader markers: "+markerCount+" | API hostname in memory: "+((mask&HostBit)!=0)+" | Prestige console pair: "+consolePair+" | "+(total/1048576)+" MiB read; partial/unreadable chunks "+failures+"; time limit reached: "+(clock.Elapsed.TotalSeconds>=60));
             } finally { CloseHandle(h); PrintSessionLines(pid); }
+            if(gamePids.Contains(pid))SessionCleanup(pid,cleanupPaths);
         }
     }
     [DllImport("ntdll.dll")] static extern int RtlDecompressBufferEx(ushort format,byte[] dst,int capacity,byte[] src,int size,out int written,byte[] workspace);
@@ -1013,6 +1025,67 @@ public class PrestigeConsoleScannerV35 {
     static bool SameLiveProcess(int pid,DateTime start) {
         try {using(var p=Process.GetProcessById(pid)) return p.StartTime.ToUniversalTime()==start;}
         catch(ArgumentException){return false;} catch(InvalidOperationException){return false;} catch(System.ComponentModel.Win32Exception){return false;}
+    }
+    static readonly HashSet<string> CleanupEventsSeen=new HashSet<string>();
+    static bool MissingModulePath(string path){
+        if(String.IsNullOrEmpty(path) || path.Length<3 || path[1]!=':' || path[2]!='\\')return false;
+        try{
+            if(new DriveInfo(Path.GetPathRoot(path)).DriveType!=DriveType.Fixed)return false;
+            File.GetAttributes(path);
+        } catch(FileNotFoundException){return true;}
+        catch(IOException){} catch(UnauthorizedAccessException){} catch(System.Security.SecurityException){} catch(ArgumentException){}
+        return false;
+    }
+    static string DeletedComponent(int eventId,int pid,DateTime start,DateTime end,DateTime time,Func<string,string> field){
+        int actor;
+        if((eventId!=23 && eventId!=26) || time<start || time>end ||
+           !int.TryParse(field("ProcessId"),out actor) || actor!=pid || !Java(field("Image")) ||
+           String.IsNullOrWhiteSpace(field("TargetFilename")))return null;
+        string hashes=field("Hashes")??"";
+        if(hashes.Split(',',';').Any(h=>h.Trim().Equals("SHA256="+NativeFileHash,StringComparison.OrdinalIgnoreCase)))
+            return "Prestige native library";
+        return Sample(hashes);
+    }
+    static void SessionCleanup(int pid,IEnumerable<string> paths){
+        Heading("Possible cleanup",false,"  |  PID "+pid);
+        int traces=0;
+        foreach(string path in paths.Where(MissingModulePath)){
+            Hit("REVIEW | Minecraft PID "+pid+" | module with Prestige markers in memory, backing file missing | "+path+" | removal cause unknown");
+            traces++;
+        }
+        DateTime start, end=DateTime.UtcNow;
+        if(!GameStarts.TryGetValue(pid,out start) || !SameLiveProcess(pid,start)){
+            Log("Unavailable: session identity could not be verified for deletion history");return;
+        }
+        string filter="*[System[(EventID=23 or EventID=26) and TimeCreated[@SystemTime >= '"+start.ToString("o",System.Globalization.CultureInfo.InvariantCulture)+"']] and EventData[Data[@Name='ProcessId']='"+pid+"']]";
+        try{
+            WithEventFallback("Microsoft-Windows-Sysmon/Operational",delegate(string source,PathType type){
+                var query=new EventLogQuery(source,type,filter){ReverseDirection=true};
+                int count=0;
+                using(var reader=new EventLogReader(query)){
+                    EventRecord entry;
+                    while(count<5000 && (entry=reader.ReadEvent())!=null)using(entry){
+                        count++;
+                        if(!entry.TimeCreated.HasValue || entry.ProviderName!="Microsoft-Windows-Sysmon")continue;
+                        var fields=XDocument.Parse(entry.ToXml()).Descendants().Where(x=>x.Name.LocalName=="Data" && x.Attribute("Name")!=null)
+                            .ToDictionary(x=>(string)x.Attribute("Name"),x=>x.Value,StringComparer.OrdinalIgnoreCase);
+                        Func<string,string> field=k=>fields.ContainsKey(k)?fields[k]:"";
+                        DateTime time=entry.TimeCreated.Value.ToUniversalTime();
+                        string component=DeletedComponent(entry.Id,pid,start,end,time,field);
+                        if(component==null)continue;
+                        string where=" | "+time.ToString("u")+" | Sysmon "+entry.Id+" record "+entry.RecordId;
+                        if(!CleanupEventsSeen.Add(pid+"|"+field("TargetFilename")+where))continue;
+                        Hit("REVIEW | Minecraft PID "+pid+" deleted a hash-matched "+component+" | "+field("TargetFilename")+where+" | intent unknown");
+                        traces++;
+                    }
+                }
+                if(count==5000)Log("Coverage incomplete: session deletion record limit reached");
+            });
+            if(traces==0)Log("No cleanup indicators found in the evidence checked.");
+        }catch(IOException){Log("Unavailable: Sysmon deletion history for this session");}
+        catch(EventLogException){Log("Unavailable: Sysmon deletion history for this session");}
+        catch(UnauthorizedAccessException){Log("Unavailable: access denied to session deletion history");}
+        catch(System.Security.SecurityException){Log("Unavailable: access denied to session deletion history");}
     }
     static readonly Regex MinecraftMain=new Regex(@"(?:^|[\s""])(?:net\.minecraft\.client\.main\.Main|(?:net\.fabricmc\.loader(?:\.impl)?|org\.quiltmc\.loader\.impl)\.launch\.knot\.KnotClient)(?=[\s""]|$)",RegexOptions.CultureInvariant);
     static string PastModuleLoad(string image,string hashes,string module,string product,string description,bool minecraft,string pid){
@@ -1105,7 +1178,7 @@ public class PrestigeConsoleScannerV35 {
                         bool linked=known.Contains(v("SourceProcessGuid"));
                         Hit((linked?"LINKED":"GENERIC")+" | remote thread into Java | "+v("SourceImage")+" -> "+v("TargetImage")+" PID "+v("TargetProcessId")+where);
                     }
-                    if((e.Id==23||e.Id==26) && (kind!=null||known.Contains(id))) {
+                    if((e.Id==23||e.Id==26) && (kind!=null||known.Contains(id)) && !CleanupEventsSeen.Contains(v("ProcessId")+"|"+target+where)) {
                         string what=kind!=null?"Exact loader file deleted":"Known loader deleted a file";
                         Hit("LINKED | "+what+" | "+target+" | deleting process "+v("Image")+where);
                     }
@@ -1234,7 +1307,7 @@ public class PrestigeConsoleScannerV35 {
         else if(label!=null) Log(Environment.NewLine+"--- "+label+" ---");
         try {action();} catch(Exception e){Log("Coverage incomplete: "+(label??"File scan")+" - "+e.Message);}
     }
-    public static int Scan(string[] args,int[] minecraftIds,string[] extra) { StackFrames.Clear(); LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); SessionLines.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
+    public static int Scan(string[] args,int[] minecraftIds,string[] extra) { CleanupEventsSeen.Clear(); StackFrames.Clear(); LoadedSchedulerPids.Clear(); NativeHostModules.Clear(); MarkedRegions.Clear(); Findings.Clear(); SessionLines.Clear(); GameStarts.Clear(); gamePids=new HashSet<int>(minecraftIds);
         try {
             string mode=args.Length>0?args[0]:Console.ReadLine();
             if(mode!="1" && mode!="2" && mode!="3"){Console.WriteLine("Choose 1, 2 or 3.");return 2;}
@@ -1283,7 +1356,7 @@ public class PrestigeConsoleScannerV35 {
 }
 
 '@
-if (!('PrestigeConsoleScannerV35' -as [type])) {
+if (!('PrestigeConsoleScannerV36' -as [type])) {
     Add-Type -TypeDefinition $engine -ReferencedAssemblies 'System.dll','System.Core.dll','System.Xml.Linq.dll','System.Xml.dll','System.IO.Compression.dll'
 }
 function Find-JvmDiagnostic([string]$image) {
@@ -1442,5 +1515,5 @@ if ($Mode -ne '2') {
 if ($Mode -ne '1') {
     try { Get-HistoricalIndicators | ForEach-Object {$extra.Add([string]$_)} } catch {$extra.Add("Coverage incomplete: history inspection interrupted")}
 }
-$status = [PrestigeConsoleScannerV35]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
+$status = [PrestigeConsoleScannerV36]::Scan([string[]]@($Mode), [int[]]$minecraftIds, $extra.ToArray())
 if ($status -ne 0) { throw "Scanner exited with code $status." }
